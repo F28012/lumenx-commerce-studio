@@ -1,0 +1,260 @@
+"""End-to-end tests for the cross-border e-commerce workbench sub-app.
+
+All cloud provider tests use ``httpx.MockTransport`` so zero api.new.bi quota
+is consumed. Local Pillow and FFmpeg tests execute real image/video rendering.
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import time
+import zipfile
+from pathlib import Path
+
+import httpx
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from src.apps.comic_gen.api import create_app
+from src.models.comfyui_provider import ComfyUIProvider, render_workflow_template
+from src.models.newbi_provider import NewBiProvider
+
+
+def _make_png_bytes(color=(30, 120, 200), size=(320, 240)) -> bytes:
+    buf = io.BytesIO()
+    img = Image.new("RGB", size, color)
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _wait_for_job(client: TestClient, job_id: str, timeout: float = 30.0) -> dict:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        res = client.get(f"/commerce/jobs/{job_id}")
+        assert res.status_code == 200
+        job = res.json()
+        if job["status"] in {"succeeded", "failed", "awaiting_config"}:
+            return job
+        time.sleep(0.15)
+    raise AssertionError(f"Job {job_id} did not finish within {timeout}s")
+
+
+def test_newbi_provider_mocked_contracts(tmp_path: Path):
+    png_bytes = _make_png_bytes()
+    b64_png = base64.b64encode(png_bytes).decode("ascii")
+    mp4_bytes = b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 64
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET" and request.url.path == "/v1/models":
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {"id": "muse-image", "supported_endpoint_types": ["openai"]},
+                        {"id": "doubao-seedance-2-0-fast-260128", "supported_endpoint_types": ["openai-video"]},
+                    ]
+                },
+            )
+        if request.method == "POST" and request.url.path == "/v1/images/generations":
+            return httpx.Response(200, json={"data": [{"b64_json": b64_png}]})
+        if request.method == "POST" and request.url.path == "/v1/images/edits":
+            return httpx.Response(200, json={"data": [{"b64_json": b64_png}]})
+        if request.method == "POST" and request.url.path == "/v1/videos":
+            return httpx.Response(200, json={"id": "vid_task_1", "status": "queued"})
+        if request.method == "GET" and request.url.path == "/v1/videos/vid_task_1":
+            return httpx.Response(200, json={"id": "vid_task_1", "status": "completed"})
+        if request.method == "GET" and request.url.path == "/v1/videos/vid_task_1/content":
+            return httpx.Response(200, content=mp4_bytes)
+        return httpx.Response(404, json={"error": {"message": f"Unhandled {request.method} {request.url}"}})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    provider = NewBiProvider(api_key="test-key-never-real", base_url="https://api.new.bi", client=client)
+
+    probe = provider.probe_models()
+    assert probe["reachable"] is True
+    assert probe["image_models"] == ["muse-image"]
+    assert probe["video_models"] == ["doubao-seedance-2-0-fast-260128"]
+
+    t2i_out = tmp_path / "t2i.png"
+    res = provider.generate_image(prompt="white mug", output_path=t2i_out)
+    assert res["bytes"] == len(png_bytes)
+    assert t2i_out.is_file()
+
+    i2i_out = tmp_path / "i2i.png"
+    res_edit = provider.generate_image(prompt="marble table", output_path=i2i_out, reference_image_path=t2i_out)
+    assert res_edit["bytes"] == len(png_bytes)
+
+    submit = provider.create_video_task(prompt="smooth orbit", reference_image_path=t2i_out)
+    assert submit["task_id"] == "vid_task_1"
+    poll = provider.poll_video_task("vid_task_1")
+    assert poll["status"] == "succeeded"
+    dl = provider.download_video(task_id="vid_task_1", output_path=tmp_path / "out.mp4")
+    assert dl["bytes"] == len(mp4_bytes)
+
+
+def test_comfyui_provider_placeholder_and_mocked_flow(tmp_path: Path):
+    rendered = render_workflow_template(
+        {"1": {"inputs": {"image": "{{PRODUCT_IMAGE}}", "width": "{{WIDTH}}", "text": "Photo: {{PROMPT}}"}}},
+        {"PRODUCT_IMAGE": "sku.png", "WIDTH": 1024, "PROMPT": "clean studio"},
+    )
+    assert rendered["1"]["inputs"]["width"] == 1024  # int preserved
+    assert rendered["1"]["inputs"]["text"] == "Photo: clean studio"
+
+    png_bytes = _make_png_bytes()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/system_stats":
+            return httpx.Response(200, json={"devices": [{"name": "RTX 4090", "type": "cuda", "vram_total": 24 * 1024**3, "vram_free": 20 * 1024**3}]})
+        if request.url.path == "/upload/image":
+            return httpx.Response(200, json={"name": "sku.png"})
+        if request.url.path == "/prompt":
+            return httpx.Response(200, json={"prompt_id": "p_123"})
+        if request.url.path == "/history/p_123":
+            return httpx.Response(
+                200,
+                json={
+                    "p_123": {
+                        "status": {"completed": True, "status_str": "success"},
+                        "outputs": {"9": {"images": [{"filename": "res.png", "subfolder": "", "type": "output"}]}},
+                    }
+                },
+            )
+        if request.url.path == "/view":
+            return httpx.Response(200, content=png_bytes)
+        return httpx.Response(404)
+
+    comfy = ComfyUIProvider(base_url="http://127.0.0.1:8188", client=httpx.Client(transport=httpx.MockTransport(handler)))
+    health = comfy.health_check()
+    assert health["reachable"] is True
+    assert health["devices"][0]["name"] == "RTX 4090"
+
+    src = tmp_path / "src.png"
+    src.write_bytes(png_bytes)
+    assert comfy.upload_image(src) == "sku.png"
+    pid = comfy.submit_workflow({"1": {"inputs": {"image": "{{PRODUCT_IMAGE}}"}}}, variables={"PRODUCT_IMAGE": "sku.png"})
+    assert pid == "p_123"
+    hist = comfy.poll_history(pid)
+    assert hist["status"] == "succeeded"
+    out = comfy.download_output(hist["outputs"][0], tmp_path / "res.png")
+    assert out.read_bytes() == png_bytes
+
+
+def test_commerce_api_end_to_end_local_pipeline(tmp_path: Path):
+    app = create_app(data_dir=tmp_path / "data", load_config=False)
+    with TestClient(app) as client:
+        # 1. Health & Presets
+        health = client.get("/commerce/health")
+        assert health.status_code == 200
+        assert health.json()["ok"] is True
+        assert health.json()["ffmpeg"]["available"] is True
+
+        presets = client.get("/commerce/presets")
+        assert presets.status_code == 200
+        assert any(m["id"] == "amazon_us" for m in presets.json()["marketplaces"])
+
+        # 2. Create SKU & upload real image
+        sku_res = client.post(
+            "/commerce/skus",
+            json={
+                "title": "Insulated Travel Mug 20oz",
+                "brand": "NorthPeak",
+                "category": "kitchenware",
+                "marketplace": "amazon_us",
+                "locale": "en-US",
+                "key_features": ["24h cold retention", "Leakproof lid", "Dishwasher safe"],
+            },
+        )
+        assert sku_res.status_code == 200
+        sku_id = sku_res.json()["id"]
+
+        upload = client.post(
+            f"/commerce/skus/{sku_id}/upload",
+            files={"file": ("mug.png", _make_png_bytes((40, 110, 180), (400, 300)), "image/png")},
+        )
+        assert upload.status_code == 200
+        source_asset = upload.json()
+
+        # Verify static serving works
+        static_res = client.get(source_asset["file_url"])
+        assert static_res.status_code == 200
+
+        # 3. Local Pillow 2000x2000 Amazon white-bg compliance image
+        white = client.post(f"/commerce/skus/{sku_id}/format-amazon-white-bg?size=1000")
+        assert white.status_code == 200
+        white_asset = white.json()
+        assert white_asset["width"] == 1000 and white_asset["height"] == 1000
+        white_img = Image.open(io.BytesIO(client.get(white_asset["file_url"]).content))
+        assert white_img.getpixel((5, 5)) == (255, 255, 255)
+
+        # 4. Local Lanczos upscale tool job
+        upscale_job = client.post(
+            "/commerce/jobs/tool",
+            json={
+                "sku_id": sku_id,
+                "parent_asset_id": source_asset["id"],
+                "tool": "upscale",
+                "provider": "local_pillow",
+                "scale_factor": 2,
+            },
+        )
+        assert upscale_job.status_code == 200
+        finished_upscale = _wait_for_job(client, upscale_job.json()["id"])
+        assert finished_upscale["status"] == "succeeded"
+
+        # 5. ComfyUI without workflow returns awaiting_config honestly
+        comfy_job = client.post(
+            "/commerce/jobs/image",
+            json={
+                "sku_id": sku_id,
+                "parent_asset_id": source_asset["id"],
+                "marketplace": "amazon_us",
+                "slot": "lifestyle",
+                "provider": "comfyui",
+            },
+        )
+        assert comfy_job.status_code == 200
+        finished_comfy = _wait_for_job(client, comfy_job.json()["id"])
+        assert finished_comfy["status"] == "awaiting_config"
+
+        # 6. Storyboard plan + real FFmpeg xfade MP4 assembly
+        plan_res = client.post(
+            "/commerce/jobs/storyboard-plan",
+            json={"sku_id": sku_id, "marketplace": "amazon_us", "locale": "en-US", "style": "lifestyle", "num_shots": 3},
+        )
+        assert plan_res.status_code == 200
+        shots = plan_res.json()["shots"]
+        assert len(shots) == 3
+
+        render_job = client.post(
+            "/commerce/jobs/storyboard-render",
+            json={
+                "sku_id": sku_id,
+                "marketplace": "amazon_us",
+                "aspect_ratio": "16:9",
+                "shots": shots,
+                "crossfade_sec": 0.3,
+                "burn_subtitles": False,
+            },
+        )
+        assert render_job.status_code == 200
+        finished_render = _wait_for_job(client, render_job.json()["id"], timeout=45.0)
+        assert finished_render["status"] == "succeeded", finished_render.get("error")
+        video_asset_id = finished_render["result_asset_ids"][0]
+
+        # 7. Lineage graph links source -> white_bg, upscale, video_final
+        lineage = client.get(f"/commerce/skus/{sku_id}/lineage").json()
+        assert len(lineage["nodes"]) == 4
+        assert len(lineage["edges"]) == 3
+        assert any(e["target"] == video_asset_id for e in lineage["edges"])
+
+        # 8. ZIP listing pack export contains manifest.json and MP4
+        zip_res = client.get(f"/commerce/skus/{sku_id}/export-zip")
+        assert zip_res.status_code == 200
+        with zipfile.ZipFile(io.BytesIO(zip_res.content)) as zf:
+            names = zf.namelist()
+            assert "manifest.json" in names
+            assert any(n.endswith(".mp4") for n in names)
+            manifest = json.loads(zf.read("manifest.json"))
+            assert manifest["sku"]["id"] == sku_id

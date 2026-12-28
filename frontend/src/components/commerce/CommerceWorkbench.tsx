@@ -1,0 +1,1035 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Download,
+  Film,
+  GitBranch,
+  Image as ImageIcon,
+  Layers,
+  Loader2,
+  Package,
+  Plus,
+  RefreshCw,
+  Settings2,
+  Sparkles,
+  Trash2,
+  Upload,
+  Wand2,
+} from "lucide-react";
+import {
+  commerceApi,
+  resolveCommerceMediaUrl,
+  type CommerceAsset,
+  type CommerceJob,
+  type CommercePresets,
+  type CommerceSettings,
+  type LineageGraph,
+  type MarketplaceId,
+  type ProductSKU,
+  type ProviderId,
+  type ProviderStatusResponse,
+  type StoryboardShot,
+} from "@/lib/commerceApi";
+import { toast } from "@/store/toastStore";
+import LineagePanel from "./LineagePanel";
+import ProvidersPanel from "./ProvidersPanel";
+
+type SubTab = "skus" | "image" | "suite" | "video" | "lineage" | "providers";
+
+const JOB_BADGE_CLASSES: Record<CommerceJob["status"], string> = {
+  queued: "bg-status-pending-bg border-status-pending-border text-status-pending-fg",
+  running: "bg-status-processing-bg border-status-processing-border text-status-processing-fg",
+  succeeded: "bg-status-completed-bg border-status-completed-border text-status-completed-fg",
+  failed: "bg-status-failed-bg border-status-failed-border text-status-failed-fg",
+  awaiting_config: "bg-status-pending-bg border-status-pending-border text-status-pending-fg",
+};
+
+export default function CommerceWorkbench() {
+  const [subTab, setSubTab] = useState<SubTab>("skus");
+  const [loading, setLoading] = useState(true);
+  const [presets, setPresets] = useState<CommercePresets | null>(null);
+  const [skus, setSkus] = useState<ProductSKU[]>([]);
+  const [selectedSkuId, setSelectedSkuId] = useState<string | null>(null);
+  const [assets, setAssets] = useState<CommerceAsset[]>([]);
+  const [jobs, setJobs] = useState<CommerceJob[]>([]);
+  const [lineage, setLineage] = useState<LineageGraph | null>(null);
+  const [providerStatus, setProviderStatus] = useState<ProviderStatusResponse | null>(null);
+  const [settings, setSettings] = useState<CommerceSettings | null>(null);
+  const [parentAssetId, setParentAssetId] = useState<string | null>(null);
+
+  // Create SKU form
+  const [newSkuTitle, setNewSkuTitle] = useState("");
+  const [newSkuBrand, setNewSkuBrand] = useState("");
+  const [newSkuCategory, setNewSkuCategory] = useState("consumer electronics");
+  const [newSkuMarketplace, setNewSkuMarketplace] = useState<MarketplaceId>("amazon_us");
+  const [newSkuLocale, setNewSkuLocale] = useState("en-US");
+  const [newSkuFeatures, setNewSkuFeatures] = useState("Ergonomic design, USB-C fast charging, Premium matte finish");
+
+  // Image Studio state
+  const [imgSlot, setImgSlot] = useState("lifestyle");
+  const [imgPrompt, setImgPrompt] = useState("");
+  const [imgProvider, setImgProvider] = useState<ProviderId>("newbi");
+  const [imgModel, setImgModel] = useState("muse-image");
+
+  // Suite & Tools state
+  const [selectedSuiteId, setSelectedSuiteId] = useState("amazon_us_listing_pack");
+  const [selectedTool, setSelectedTool] = useState<"cutout" | "tryon" | "inpaint" | "upscale">("cutout");
+  const [toolPrompt, setToolPrompt] = useState("");
+  const [toolProvider, setToolProvider] = useState<ProviderId>("newbi");
+  const [scaleFactor, setScaleFactor] = useState(2);
+
+  // Video & Storyboard state
+  const [videoPrompt, setVideoPrompt] = useState("");
+  const [videoDuration, setVideoDuration] = useState(5);
+  const [videoAspect, setVideoAspect] = useState("16:9");
+  const [videoProvider, setVideoProvider] = useState<ProviderId>("newbi");
+  const [videoModel, setVideoModel] = useState("doubao-seedance-2-0-fast-260128");
+  const [storyboardStyle, setStoryboardStyle] = useState("lifestyle");
+  const [storyboardShotCount, setStoryboardShotCount] = useState(4);
+  const [storyboardShots, setStoryboardShots] = useState<StoryboardShot[]>([]);
+  const [burnSubtitles, setBurnSubtitles] = useState(true);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const selectedSku = useMemo(() => skus.find((s) => s.id === selectedSkuId) || null, [skus, selectedSkuId]);
+  const currentMarketplace = useMemo(
+    () => presets?.marketplaces.find((m) => m.id === (selectedSku?.marketplace || newSkuMarketplace)) || null,
+    [presets, selectedSku, newSkuMarketplace]
+  );
+
+  const loadSkuDetail = useCallback(async (skuId: string) => {
+    const [assetsRes, jobsRes, lineageRes] = await Promise.all([
+      commerceApi.listAssets(skuId),
+      commerceApi.listJobs(skuId),
+      commerceApi.getLineage(skuId),
+    ]);
+    setAssets(assetsRes.items);
+    setJobs(jobsRes.items);
+    setLineage(lineageRes);
+  }, []);
+
+  const refreshProviders = useCallback(async (probe: boolean) => {
+    const st = await commerceApi.getProviderStatus(probe);
+    setProviderStatus(st);
+  }, []);
+
+  const bootstrap = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [presetRes, skuRes, statusRes, settingsRes] = await Promise.all([
+        commerceApi.getPresets(),
+        commerceApi.listSkus(),
+        commerceApi.getProviderStatus(false),
+        commerceApi.getSettings(),
+      ]);
+      setPresets(presetRes);
+      setSkus(skuRes.items);
+      setProviderStatus(statusRes);
+      setSettings(settingsRes);
+      if (skuRes.items.length > 0) {
+        const firstId = skuRes.items[0].id;
+        setSelectedSkuId(firstId);
+        setParentAssetId(skuRes.items[0].primary_asset_id);
+        await loadSkuDetail(firstId);
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to load commerce workbench");
+    } finally {
+      setLoading(false);
+    }
+  }, [loadSkuDetail]);
+
+  useEffect(() => {
+    void bootstrap();
+  }, [bootstrap]);
+
+  // Poll active jobs automatically
+  useEffect(() => {
+    if (!selectedSkuId) return;
+    const hasActive = jobs.some((j) => j.status === "queued" || j.status === "running");
+    if (!hasActive) return;
+    const timer = setInterval(() => {
+      void loadSkuDetail(selectedSkuId);
+    }, 2500);
+    return () => clearInterval(timer);
+  }, [jobs, selectedSkuId, loadSkuDetail]);
+
+  const handleSelectSku = async (sku: ProductSKU) => {
+    setSelectedSkuId(sku.id);
+    setParentAssetId(sku.primary_asset_id);
+    setStoryboardShots([]);
+    const mp = presets?.marketplaces.find((m) => m.id === sku.marketplace);
+    if (mp) {
+      setImgSlot(mp.slots[1]?.id || mp.slots[0].id);
+      setVideoAspect(mp.video_aspect_ratio);
+    }
+    await loadSkuDetail(sku.id);
+  };
+
+  const handleCreateSku = async () => {
+    if (!newSkuTitle.trim()) {
+      toast.error("Please enter a product SKU title.");
+      return;
+    }
+    try {
+      const sku = await commerceApi.createSku({
+        title: newSkuTitle.trim(),
+        brand: newSkuBrand.trim(),
+        category: newSkuCategory.trim(),
+        marketplace: newSkuMarketplace,
+        locale: newSkuLocale,
+        key_features: newSkuFeatures.split(/[,，\n]/).map((x) => x.trim()).filter(Boolean),
+      });
+      setNewSkuTitle("");
+      setNewSkuBrand("");
+      const listRes = await commerceApi.listSkus();
+      setSkus(listRes.items);
+      await handleSelectSku(sku);
+      toast.success(`Created SKU "${sku.title}".`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to create SKU");
+    }
+  };
+
+  const handleDeleteSku = async (skuId: string) => {
+    try {
+      await commerceApi.deleteSku(skuId);
+      const listRes = await commerceApi.listSkus();
+      setSkus(listRes.items);
+      if (selectedSkuId === skuId) {
+        const next = listRes.items[0] || null;
+        setSelectedSkuId(next?.id || null);
+        setParentAssetId(next?.primary_asset_id || null);
+        if (next) await loadSkuDetail(next.id);
+        else {
+          setAssets([]);
+          setJobs([]);
+          setLineage(null);
+        }
+      }
+      toast.success("SKU deleted.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Delete failed");
+    }
+  };
+
+  const handleUpload = async (file: File | null) => {
+    if (!file || !selectedSkuId) return;
+    try {
+      const asset = await commerceApi.uploadProductImage(selectedSkuId, file);
+      setParentAssetId(asset.id);
+      const listRes = await commerceApi.listSkus();
+      setSkus(listRes.items);
+      await loadSkuDetail(selectedSkuId);
+      toast.success("Uploaded product image.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Upload failed");
+    }
+  };
+
+  const handleFormatWhiteBg = async () => {
+    if (!selectedSkuId) return;
+    try {
+      await commerceApi.formatWhiteBg(selectedSkuId, parentAssetId, 2000);
+      await loadSkuDetail(selectedSkuId);
+      toast.success("Generated Amazon-compliant 2000×2000 pure-white main image locally (free).");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "White-BG formatting failed");
+    }
+  };
+
+  const handleSubmitImageJob = async () => {
+    if (!selectedSku) return;
+    try {
+      const slot = currentMarketplace?.slots.find((s) => s.id === imgSlot);
+      await commerceApi.createImageJob({
+        sku_id: selectedSku.id,
+        parent_asset_id: parentAssetId,
+        kind: slot?.kind || "scene",
+        marketplace: selectedSku.marketplace,
+        slot: imgSlot,
+        locale: selectedSku.locale,
+        prompt: imgPrompt,
+        provider: imgProvider,
+        model: imgModel,
+      });
+      await loadSkuDetail(selectedSku.id);
+      toast.success(`Image job queued via ${imgProvider}.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to queue image job");
+    }
+  };
+
+  const handleSubmitSuiteJob = async () => {
+    if (!selectedSku) return;
+    try {
+      await commerceApi.createSuiteJob({
+        sku_id: selectedSku.id,
+        parent_asset_id: parentAssetId,
+        suite_id: selectedSuiteId,
+        marketplace: selectedSku.marketplace,
+        locale: selectedSku.locale,
+        provider: imgProvider,
+        model: imgModel,
+      });
+      await loadSkuDetail(selectedSku.id);
+      toast.success("Suite batch job queued.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to queue suite job");
+    }
+  };
+
+  const handleSubmitToolJob = async () => {
+    if (!selectedSku) return;
+    const sourceId = parentAssetId || selectedSku.primary_asset_id || assets.find((a) => a.mime_type.startsWith("image/"))?.id;
+    if (!sourceId) {
+      toast.error("Upload a product image first.");
+      return;
+    }
+    try {
+      const effectiveProvider: ProviderId = selectedTool === "upscale" && toolProvider === "local_pillow" ? "local_pillow" : toolProvider;
+      await commerceApi.createToolJob({
+        sku_id: selectedSku.id,
+        parent_asset_id: sourceId,
+        tool: selectedTool,
+        prompt: toolPrompt,
+        provider: effectiveProvider,
+        model: imgModel,
+        scale_factor: scaleFactor,
+      });
+      await loadSkuDetail(selectedSku.id);
+      toast.success(`Tool '${selectedTool}' queued via ${effectiveProvider}.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to queue tool job");
+    }
+  };
+
+  const handleSubmitVideoJob = async () => {
+    if (!selectedSku) return;
+    try {
+      await commerceApi.createVideoJob({
+        sku_id: selectedSku.id,
+        parent_asset_id: parentAssetId,
+        marketplace: selectedSku.marketplace,
+        prompt: videoPrompt,
+        duration_sec: videoDuration,
+        aspect_ratio: videoAspect,
+        provider: videoProvider,
+        model: videoModel,
+      });
+      await loadSkuDetail(selectedSku.id);
+      toast.success(
+        videoProvider === "local_ffmpeg"
+          ? "Local FFmpeg motion preview queued (free)."
+          : `Video job queued via ${videoProvider}.`
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to queue video job");
+    }
+  };
+
+  const handlePlanStoryboard = async () => {
+    if (!selectedSku) return;
+    try {
+      const res = await commerceApi.planStoryboard({
+        sku_id: selectedSku.id,
+        marketplace: selectedSku.marketplace,
+        locale: selectedSku.locale,
+        style: storyboardStyle,
+        num_shots: storyboardShotCount,
+      });
+      setStoryboardShots(res.shots);
+      toast.success(`Generated ${res.shots.length}-shot cross-border storyboard plan (free).`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to plan storyboard");
+    }
+  };
+
+  const handleRenderStoryboard = async () => {
+    if (!selectedSku || storyboardShots.length === 0) return;
+    try {
+      await commerceApi.renderStoryboard({
+        sku_id: selectedSku.id,
+        marketplace: selectedSku.marketplace,
+        aspect_ratio: videoAspect,
+        shots: storyboardShots,
+        crossfade_sec: 0.4,
+        burn_subtitles: burnSubtitles,
+      });
+      await loadSkuDetail(selectedSku.id);
+      toast.success("FFmpeg storyboard assembly queued (free local MP4 render).");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to render storyboard");
+    }
+  };
+
+  const handleDeleteAsset = async (assetId: string) => {
+    if (!selectedSkuId) return;
+    try {
+      await commerceApi.deleteAsset(assetId);
+      await loadSkuDetail(selectedSkuId);
+      toast.success("Asset deleted.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to delete asset");
+    }
+  };
+
+  const tabs: { id: SubTab; label: string; icon: typeof Package }[] = [
+    { id: "skus", label: "SKUs & Pack", icon: Package },
+    { id: "image", label: "Image Studio", icon: ImageIcon },
+    { id: "suite", label: "Suite & Tools", icon: Layers },
+    { id: "video", label: "Video & Storyboard", icon: Film },
+    { id: "lineage", label: "Lineage Canvas", icon: GitBranch },
+    { id: "providers", label: "Providers & ComfyUI", icon: Settings2 },
+  ];
+
+  return (
+    <div className="h-full overflow-y-auto px-5 py-6 md:px-8 space-y-6">
+      {/* Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-glass-border pb-4">
+        <div>
+          <div className="font-mono text-[0.6875rem] uppercase tracking-[0.18em] text-primary mb-1">
+            Cross-Border AI Visual Studio
+          </div>
+          <h1 className="font-display atelier-display text-2xl md:text-3xl font-bold text-foreground">
+            Commerce Workbench
+          </h1>
+          <p className="text-xs md:text-sm text-text-secondary mt-1">
+            Amazon US · TikTok Shop · Shopify DTC — dual-mode Cloud API (`api.new.bi`) + Local ComfyUI &amp; FFmpeg.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {selectedSku && (
+            <a
+              href={commerceApi.exportZipUrl(selectedSku.id)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-2 text-xs font-medium text-foreground hover:bg-hover-bg"
+            >
+              <Download size={13} /> Export ZIP Pack
+            </a>
+          )}
+          <button
+            type="button"
+            onClick={() => void bootstrap()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-2 text-xs font-medium text-foreground hover:bg-hover-bg"
+          >
+            <RefreshCw size={13} /> Refresh
+          </button>
+        </div>
+      </div>
+
+      {/* Sub-navigation */}
+      <div className="flex flex-wrap gap-2">
+        {tabs.map(({ id, label, icon: Icon }) => {
+          const active = subTab === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setSubTab(id)}
+              className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-medium border transition-colors ${
+                active
+                  ? "border-primary bg-primary/15 text-foreground"
+                  : "border-glass-border bg-surface/60 text-text-secondary hover:text-foreground hover:bg-hover-bg"
+              }`}
+            >
+              <Icon size={14} className={active ? "text-primary" : ""} />
+              {label}
+            </button>
+          );
+        })}
+      </div>
+
+      {loading ? (
+        <div className="flex items-center gap-2 text-sm text-text-secondary py-16 justify-center">
+          <Loader2 size={18} className="animate-spin" /> Loading commerce workspace...
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+          {/* Main Panel */}
+          <div className={subTab === "providers" ? "xl:col-span-12 space-y-5" : "xl:col-span-8 space-y-5"}>
+            {/* Active SKU selector bar (except providers tab) */}
+            {subTab !== "providers" && subTab !== "skus" && (
+              <div className="rounded-xl border border-glass-border bg-surface/70 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="text-xs font-medium text-text-secondary">Active SKU:</span>
+                  <select
+                    value={selectedSkuId || ""}
+                    onChange={(e) => {
+                      const found = skus.find((s) => s.id === e.target.value);
+                      if (found) void handleSelectSku(found);
+                    }}
+                    className="glass-input text-xs py-1.5"
+                  >
+                    {skus.length === 0 && <option value="">Create a SKU first</option>}
+                    {skus.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.title} ({s.marketplace} · {s.locale})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {parentAssetId && (
+                  <span className="text-[0.6875rem] font-mono text-text-muted">
+                    Branch parent: {parentAssetId}
+                  </span>
+                )}
+              </div>
+            )}
+
+            {/* SKUs Tab */}
+            {subTab === "skus" && (
+              <div className="space-y-5">
+                <div className="rounded-xl border border-glass-border bg-surface/80 p-5 space-y-4">
+                  <h2 className="text-sm font-semibold text-foreground inline-flex items-center gap-2">
+                    <Plus size={15} className="text-primary" /> Create Cross-Border Product SKU
+                  </h2>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <input
+                      value={newSkuTitle}
+                      onChange={(e) => setNewSkuTitle(e.target.value)}
+                      placeholder="Product title (e.g. Insulated Travel Mug 20oz)"
+                      className="glass-input text-xs md:col-span-2"
+                    />
+                    <input
+                      value={newSkuBrand}
+                      onChange={(e) => setNewSkuBrand(e.target.value)}
+                      placeholder="Brand (optional)"
+                      className="glass-input text-xs"
+                    />
+                    <select
+                      value={newSkuMarketplace}
+                      onChange={(e) => setNewSkuMarketplace(e.target.value as MarketplaceId)}
+                      className="glass-input text-xs"
+                    >
+                      {presets?.marketplaces.map((m) => (
+                        <option key={m.id} value={m.id}>{m.name}</option>
+                      ))}
+                    </select>
+                    <select
+                      value={newSkuLocale}
+                      onChange={(e) => setNewSkuLocale(e.target.value)}
+                      className="glass-input text-xs"
+                    >
+                      {presets?.locales.map((l) => (
+                        <option key={l.code} value={l.code}>{l.label}</option>
+                      ))}
+                    </select>
+                    <input
+                      value={newSkuCategory}
+                      onChange={(e) => setNewSkuCategory(e.target.value)}
+                      placeholder="Category"
+                      className="glass-input text-xs"
+                    />
+                  </div>
+                  <input
+                    value={newSkuFeatures}
+                    onChange={(e) => setNewSkuFeatures(e.target.value)}
+                    placeholder="Key selling points (comma-separated)"
+                    className="glass-input w-full text-xs"
+                  />
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => void handleCreateSku()}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-medium text-foreground hover:bg-primary/90"
+                    >
+                      <Plus size={13} /> Create SKU
+                    </button>
+                  </div>
+                </div>
+
+                {/* SKU list */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {skus.map((sku) => {
+                    const isSelected = sku.id === selectedSkuId;
+                    return (
+                      <div
+                        key={sku.id}
+                        onClick={() => void handleSelectSku(sku)}
+                        className={`cursor-pointer rounded-xl border p-4 space-y-3 transition-colors ${
+                          isSelected
+                            ? "border-primary bg-primary/10"
+                            : "border-glass-border bg-surface/70 hover:bg-hover-bg"
+                        }`}
+                      >
+                        <div className="flex items-start gap-3">
+                          <div className="w-16 h-16 rounded-lg overflow-hidden bg-surface-inset flex-shrink-0 grid place-items-center">
+                            {sku.cover_url ? (
+                              <img src={resolveCommerceMediaUrl(sku.cover_url)} alt={sku.title} className="w-full h-full object-cover" />
+                            ) : (
+                              <Package size={20} className="text-text-muted" />
+                            )}
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <div className="text-sm font-semibold text-foreground truncate">{sku.title}</div>
+                            <div className="text-[0.6875rem] font-mono text-text-muted mt-0.5">
+                              {sku.marketplace} · {sku.locale} · {sku.asset_count || 0} assets
+                            </div>
+                            <div className="text-xs text-text-secondary mt-1 line-clamp-1">
+                              {sku.key_features.join(" · ")}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleDeleteSku(sku.id);
+                            }}
+                            className="p-1.5 rounded-md text-text-muted hover:text-status-failed-fg hover:bg-surface"
+                            aria-label="Delete SKU"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Upload & free compliance action */}
+                {selectedSku && (
+                  <div className="rounded-xl border border-glass-border bg-surface/80 p-5 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="text-sm font-semibold text-foreground">Source Product Photo ({selectedSku.title})</div>
+                      <div className="text-xs text-text-secondary">
+                        Upload a real PNG/JPG/WEBP photo, then generate a compliant 2000×2000 pure-white main image locally (free).
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        className="hidden"
+                        onChange={(e) => void handleUpload(e.target.files?.[0] || null)}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-2 text-xs font-medium text-foreground hover:bg-primary/90"
+                      >
+                        <Upload size={13} /> Upload Photo
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleFormatWhiteBg()}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-elevated px-3.5 py-2 text-xs font-medium text-foreground hover:bg-hover-bg"
+                      >
+                        <Sparkles size={13} /> 2000×2000 White BG (Free)
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Image Studio Tab */}
+            {subTab === "image" && (
+              <div className="rounded-xl border border-glass-border bg-surface/80 p-5 space-y-4">
+                <div>
+                  <h2 className="text-sm font-semibold text-foreground">Cross-Border Image Studio</h2>
+                  <p className="text-xs text-text-secondary mt-0.5">
+                    {currentMarketplace?.compliance_notes}
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <label className="space-y-1 text-xs">
+                    <span className="text-text-secondary">Marketplace Slot</span>
+                    <select value={imgSlot} onChange={(e) => setImgSlot(e.target.value)} className="glass-input w-full text-xs">
+                      {currentMarketplace?.slots.map((s) => (
+                        <option key={s.id} value={s.id}>{s.label} ({s.width}×{s.height})</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="space-y-1 text-xs">
+                    <span className="text-text-secondary">Provider</span>
+                    <select value={imgProvider} onChange={(e) => setImgProvider(e.target.value as ProviderId)} className="glass-input w-full text-xs">
+                      <option value="newbi">api.new.bi (Cloud API — uses quota)</option>
+                      <option value="comfyui">ComfyUI (Local GPU workflow)</option>
+                    </select>
+                  </label>
+                  <label className="space-y-1 text-xs">
+                    <span className="text-text-secondary">Model</span>
+                    <input value={imgModel} onChange={(e) => setImgModel(e.target.value)} className="glass-input w-full text-xs font-mono" />
+                  </label>
+                </div>
+                <label className="block space-y-1 text-xs">
+                  <span className="text-text-secondary">Additional Scene Direction (English recommended)</span>
+                  <textarea
+                    rows={3}
+                    value={imgPrompt}
+                    onChange={(e) => setImgPrompt(e.target.value)}
+                    placeholder="e.g. Placed on travertine stone countertop with soft golden morning light and subtle botanical shadow"
+                    className="glass-input w-full text-xs"
+                  />
+                </label>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[0.6875rem] text-text-muted">
+                    {imgProvider === "newbi" ? "Paid cloud call — only triggered when you click Generate." : "Runs against configured local ComfyUI 'scene' workflow."}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={!selectedSku}
+                    onClick={() => void handleSubmitImageJob()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-medium text-foreground hover:bg-primary/90 disabled:opacity-50"
+                  >
+                    <Wand2 size={13} /> Generate Image
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Suite & Tools Tab */}
+            {subTab === "suite" && (
+              <div className="space-y-5">
+                <div className="rounded-xl border border-glass-border bg-surface/80 p-5 space-y-4">
+                  <h2 className="text-sm font-semibold text-foreground">One-Click Listing Suite Generator</h2>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    {presets?.suites.map((suite) => (
+                      <button
+                        key={suite.id}
+                        type="button"
+                        onClick={() => setSelectedSuiteId(suite.id)}
+                        className={`rounded-xl border p-3.5 text-left transition-colors ${
+                          selectedSuiteId === suite.id
+                            ? "border-primary bg-primary/10"
+                            : "border-border bg-elevated hover:bg-hover-bg"
+                        }`}
+                      >
+                        <div className="text-xs font-semibold text-foreground">{suite.name}</div>
+                        <div className="text-[0.6875rem] text-text-secondary mt-1">{suite.description}</div>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      disabled={!selectedSku}
+                      onClick={() => void handleSubmitSuiteJob()}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-medium text-foreground hover:bg-primary/90 disabled:opacity-50"
+                    >
+                      <Layers size={13} /> Run Batch Suite ({imgProvider})
+                    </button>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-glass-border bg-surface/80 p-5 space-y-4">
+                  <h2 className="text-sm font-semibold text-foreground">AI Product Tools (Cutout / Try-On / Inpaint / Upscale)</h2>
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
+                    {presets?.tools.map((tool) => (
+                      <button
+                        key={tool.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedTool(tool.id);
+                          setToolPrompt(tool.default_prompt);
+                          if (tool.id === "upscale") setToolProvider("local_pillow");
+                          else if (toolProvider === "local_pillow") setToolProvider("newbi");
+                        }}
+                        className={`rounded-lg border p-3 text-left transition-colors ${
+                          selectedTool === tool.id
+                            ? "border-primary bg-primary/10"
+                            : "border-border bg-elevated hover:bg-hover-bg"
+                        }`}
+                      >
+                        <div className="text-xs font-semibold text-foreground">{tool.name}</div>
+                        <div className="text-[0.6875rem] text-text-muted mt-0.5 line-clamp-2">{tool.description}</div>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <select value={toolProvider} onChange={(e) => setToolProvider(e.target.value as ProviderId)} className="glass-input text-xs">
+                      {selectedTool === "upscale" && <option value="local_pillow">Local Pillow Lanczos (Free)</option>}
+                      <option value="newbi">api.new.bi (Cloud API)</option>
+                      <option value="comfyui">ComfyUI (Local GPU)</option>
+                    </select>
+                    {selectedTool === "upscale" && (
+                      <select value={scaleFactor} onChange={(e) => setScaleFactor(Number(e.target.value))} className="glass-input text-xs">
+                        <option value={2}>2× Upscale</option>
+                        <option value={3}>3× Upscale</option>
+                        <option value={4}>4× Upscale</option>
+                      </select>
+                    )}
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={toolPrompt}
+                    onChange={(e) => setToolPrompt(e.target.value)}
+                    placeholder="Tool instruction prompt"
+                    className="glass-input w-full text-xs"
+                  />
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      disabled={!selectedSku}
+                      onClick={() => void handleSubmitToolJob()}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-medium text-foreground hover:bg-primary/90 disabled:opacity-50"
+                    >
+                      <Sparkles size={13} /> Run Tool
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Video & Storyboard Tab */}
+            {subTab === "video" && (
+              <div className="space-y-5">
+                <div className="rounded-xl border border-glass-border bg-surface/80 p-5 space-y-4">
+                  <h2 className="text-sm font-semibold text-foreground">Product Image-to-Video (5–10s)</h2>
+                  <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                    <select value={videoProvider} onChange={(e) => setVideoProvider(e.target.value as ProviderId)} className="glass-input text-xs">
+                      <option value="local_ffmpeg">Local FFmpeg Motion (Free)</option>
+                      <option value="newbi">api.new.bi (Seedance / MiniMax — quota)</option>
+                      <option value="comfyui">ComfyUI (Local Wan/LTX)</option>
+                    </select>
+                    <select value={videoAspect} onChange={(e) => setVideoAspect(e.target.value)} className="glass-input text-xs">
+                      <option value="16:9">16:9 (Amazon / Shopify)</option>
+                      <option value="9:16">9:16 (TikTok Shop / Reels)</option>
+                      <option value="1:1">1:1 (Square Feed)</option>
+                    </select>
+                    <select value={videoDuration} onChange={(e) => setVideoDuration(Number(e.target.value))} className="glass-input text-xs">
+                      <option value={5}>5 seconds</option>
+                      <option value={8}>8 seconds</option>
+                      <option value={10}>10 seconds</option>
+                    </select>
+                    <select value={videoModel} onChange={(e) => setVideoModel(e.target.value)} className="glass-input text-xs font-mono">
+                      {(presets?.recommended_models.newbi_video || ["doubao-seedance-2-0-fast-260128"]).map((m) => (
+                        <option key={m} value={m}>{m}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={videoPrompt}
+                    onChange={(e) => setVideoPrompt(e.target.value)}
+                    placeholder="Camera motion & mood prompt (e.g. Smooth orbital dolly shot around the product with soft studio highlights)"
+                    className="glass-input w-full text-xs"
+                  />
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      disabled={!selectedSku}
+                      onClick={() => void handleSubmitVideoJob()}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-medium text-foreground hover:bg-primary/90 disabled:opacity-50"
+                    >
+                      <Film size={13} /> Generate Video Clip
+                    </button>
+                  </div>
+                </div>
+
+                {/* Storyboard Assembler */}
+                <div className="rounded-xl border border-glass-border bg-surface/80 p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-sm font-semibold text-foreground">Multi-Shot Storyboard → FFmpeg MP4 Assembly (Free Local)</h2>
+                      <p className="text-xs text-text-secondary">Plan shots automatically, edit subtitles, and assemble real MP4 with xfade transitions + SRT.</p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <select value={storyboardStyle} onChange={(e) => setStoryboardStyle(e.target.value)} className="glass-input text-xs py-1.5">
+                        <option value="lifestyle">Lifestyle</option>
+                        <option value="cinematic">Cinematic</option>
+                        <option value="minimal">Minimal</option>
+                        <option value="luxury">Luxury</option>
+                      </select>
+                      <select value={storyboardShotCount} onChange={(e) => setStoryboardShotCount(Number(e.target.value))} className="glass-input text-xs py-1.5">
+                        <option value={3}>3 shots</option>
+                        <option value={4}>4 shots</option>
+                        <option value={6}>6 shots</option>
+                      </select>
+                      <button
+                        type="button"
+                        disabled={!selectedSku}
+                        onClick={() => void handlePlanStoryboard()}
+                        className="rounded-lg border border-border bg-elevated px-3 py-1.5 text-xs font-medium text-foreground hover:bg-hover-bg"
+                      >
+                        Plan Shots
+                      </button>
+                    </div>
+                  </div>
+
+                  {storyboardShots.length > 0 && (
+                    <div className="space-y-2.5">
+                      {storyboardShots.map((shot, idx) => (
+                        <div key={shot.index} className="rounded-lg border border-border bg-elevated p-3 grid grid-cols-1 md:grid-cols-12 gap-2 items-center text-xs">
+                          <div className="md:col-span-2 font-mono text-primary font-semibold">
+                            #{shot.index} {shot.shot_type}
+                          </div>
+                          <input
+                            value={shot.subtitle_text}
+                            onChange={(e) => {
+                              const next = [...storyboardShots];
+                              next[idx] = { ...shot, subtitle_text: e.target.value };
+                              setStoryboardShots(next);
+                            }}
+                            className="glass-input text-xs md:col-span-5"
+                            placeholder="Subtitle caption"
+                          />
+                          <select
+                            value={shot.source_asset_id || ""}
+                            onChange={(e) => {
+                              const next = [...storyboardShots];
+                              next[idx] = { ...shot, source_asset_id: e.target.value || null };
+                              setStoryboardShots(next);
+                            }}
+                            className="glass-input text-xs md:col-span-3"
+                          >
+                            {assets.map((a) => (
+                              <option key={a.id} value={a.id}>{a.title || a.kind}</option>
+                            ))}
+                          </select>
+                          <input
+                            type="number"
+                            min={1}
+                            max={10}
+                            step={0.5}
+                            value={shot.duration_sec}
+                            onChange={(e) => {
+                              const next = [...storyboardShots];
+                              next[idx] = { ...shot, duration_sec: Number(e.target.value) || 3 };
+                              setStoryboardShots(next);
+                            }}
+                            className="glass-input text-xs md:col-span-2"
+                          />
+                        </div>
+                      ))}
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                        <label className="inline-flex items-center gap-2 text-xs text-text-secondary">
+                          <input type="checkbox" checked={burnSubtitles} onChange={(e) => setBurnSubtitles(e.target.checked)} />
+                          Burn English subtitles into MP4
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => void handleRenderStoryboard()}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-medium text-foreground hover:bg-primary/90"
+                        >
+                          <Film size={13} /> Assemble Storyboard MP4 (Free)
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Lineage Tab */}
+            {subTab === "lineage" && (
+              <LineagePanel
+                lineage={lineage}
+                onBranchFromAsset={(assetId) => {
+                  setParentAssetId(assetId);
+                  setSubTab("image");
+                  toast.success(`Selected ${assetId} as branch parent.`);
+                }}
+              />
+            )}
+
+            {/* Providers Tab */}
+            {subTab === "providers" && (
+              <ProvidersPanel
+                status={providerStatus}
+                settings={settings}
+                onRefresh={refreshProviders}
+                onSettingsSaved={(next) => setSettings(next)}
+              />
+            )}
+          </div>
+
+          {/* Right Sidebar: Live Job Queue & SKU Asset Gallery */}
+          {subTab !== "providers" && (
+            <div className="xl:col-span-4 space-y-5">
+              {/* Jobs */}
+              <div className="rounded-xl border border-glass-border bg-surface/80 p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-semibold text-foreground">Task Queue</h3>
+                  <span className="font-mono text-[0.6875rem] text-text-muted">{jobs.length} jobs</span>
+                </div>
+                {jobs.length === 0 ? (
+                  <p className="text-xs text-text-muted">No tasks yet for this SKU.</p>
+                ) : (
+                  <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                    {jobs.map((job) => (
+                      <div key={job.id} className="rounded-lg border border-border bg-elevated p-2.5 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-foreground truncate">
+                            {job.job_type} · {job.provider}
+                          </span>
+                          <span className={`rounded-full border px-2 py-0.5 text-[0.625rem] font-mono ${JOB_BADGE_CLASSES[job.status]}`}>
+                            {job.status}
+                          </span>
+                        </div>
+                        <div className="text-[0.6875rem] font-mono text-text-muted truncate">
+                          {job.stage} ({job.progress}%)
+                        </div>
+                        {job.error && <div className="text-[0.6875rem] text-status-failed-fg break-words">{job.error}</div>}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Assets */}
+              <div className="rounded-xl border border-glass-border bg-surface/80 p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-semibold text-foreground">SKU Assets</h3>
+                  <span className="font-mono text-[0.6875rem] text-text-muted">{assets.length} files</span>
+                </div>
+                {assets.length === 0 ? (
+                  <p className="text-xs text-text-muted">Upload a product photo to start.</p>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2.5 max-h-[460px] overflow-y-auto pr-1">
+                    {assets.map((asset) => {
+                      const isVideo = asset.mime_type.startsWith("video/");
+                      const url = resolveCommerceMediaUrl(asset.file_url);
+                      const isParent = parentAssetId === asset.id;
+                      return (
+                        <div
+                          key={asset.id}
+                          onClick={() => !isVideo && setParentAssetId(asset.id)}
+                          className={`rounded-lg border overflow-hidden cursor-pointer bg-elevated ${
+                            isParent ? "border-primary ring-1 ring-primary" : "border-border"
+                          }`}
+                        >
+                          <div className="aspect-square bg-surface-inset relative">
+                            {isVideo ? (
+                              <video src={url} controls className="w-full h-full object-cover" />
+                            ) : (
+                              <img src={url} alt={asset.title} className="w-full h-full object-cover" />
+                            )}
+                          </div>
+                          <div className="p-1.5 space-y-1">
+                            <div className="text-[0.6875rem] font-medium text-foreground truncate">{asset.title || asset.kind}</div>
+                            <div className="flex items-center justify-between text-[0.625rem] font-mono text-text-muted">
+                              <span>{asset.provider}</span>
+                              <div className="flex items-center gap-1">
+                                <a href={url} download className="hover:text-primary" onClick={(e) => e.stopPropagation()}>
+                                  <Download size={11} />
+                                </a>
+                                <button
+                                  type="button"
+                                  className="hover:text-status-failed-fg"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void handleDeleteAsset(asset.id);
+                                  }}
+                                >
+                                  <Trash2 size={11} />
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

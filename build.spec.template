@@ -1,0 +1,4 @@
+# Retired: the old template collected .env and omitted required runtime resources.
+# Use build_mac.sh with explicit inputs; it writes a fresh spec in the owned output.
+# Windows continues to use build_windows.ps1.
+raise RuntimeError("Retired build.spec.template: use build_mac.sh with explicit inputs")
