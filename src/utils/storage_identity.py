@@ -141,10 +141,14 @@ def _fsync_directory_path(root: Path) -> None:
         os.close(fd)
 
 
-def _identity_file_stamp(info: os.stat_result) -> tuple[int, int, int, int, int]:
+def _identity_file_stamp(info: os.stat_result) -> tuple[int, ...]:
     # These are observable change indicators, not proof against a writer able
     # to restore or forge metadata. The directory writer lease remains required.
     # Exclude atime: reading an otherwise unchanged identity may update it.
+    if os.name == "nt":
+        # On Windows, CPython's lstat() and fstat() can disagree on st_ctime_ns
+        # (CreationTime vs ChangeTime after os.link), which breaks restarts.
+        return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
