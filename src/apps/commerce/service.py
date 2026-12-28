@@ -15,6 +15,7 @@ from ...models.comfyui_provider import ComfyUIProvider, ComfyUIProviderError, wo
 from ...models.newbi_provider import NewBiProvider, NewBiProviderError
 from ...utils import get_logger
 from .comfyui_presets import (
+    apply_i2i_strength_override,
     detect_local_comfyui_presets,
     image_dimensions_for_comfy,
     infer_comfyui_model_tag,
@@ -387,6 +388,7 @@ class CommerceService:
                 "width": eff_w,
                 "height": eff_h,
                 "api_size": api_size,
+                "strength_preset": req.strength_preset,
             },
         )
         self.storage.save_job(job)
@@ -419,6 +421,7 @@ class CommerceService:
                 "main_height": req.main_height,
                 "secondary_width": req.secondary_width,
                 "secondary_height": req.secondary_height,
+                "strength_preset": req.strength_preset,
                 "items": suite["items"],
             },
         )
@@ -565,6 +568,7 @@ class CommerceService:
         height: int,
         api_size: str,
         comfy_slot: str = "scene",
+        strength_preset: Optional[str] = None,
     ) -> CommerceAsset:
         ref_path: Optional[Path] = None
         if parent_asset_id:
@@ -598,6 +602,7 @@ class CommerceService:
                     code="missing_input",
                 )
             comfy = self.get_comfyui_provider()
+            workflow = apply_i2i_strength_override(workflow, strength_preset)
             uploaded_name = comfy.upload_image(ref_path) if (needs_image and ref_path) else ""
             comfy_w, comfy_h = image_dimensions_for_comfy(width, height, max_edge=1280)
             prompt_id = comfy.submit_workflow(
@@ -644,6 +649,7 @@ class CommerceService:
             width=img_info["width"],
             height=img_info["height"],
             size_bytes=out_path.stat().st_size,
+            metadata={"strength_preset": strength_preset} if strength_preset and provider == ProviderId.COMFYUI else {},
         )
         return self.storage.save_asset(asset)
 
@@ -685,6 +691,7 @@ class CommerceService:
                 height=int(p["height"]),
                 api_size=p.get("api_size", "1024x1024"),
                 comfy_slot="scene",
+                strength_preset=p.get("strength_preset"),
             )
             self._update_job(job, status=JobStatus.SUCCEEDED, progress=100, stage="completed", result_asset_ids=[asset.id])
         except ComfyUIProviderError as exc:
@@ -746,6 +753,7 @@ class CommerceService:
                         height=eff_h,
                         api_size=api_size,
                         comfy_slot="cutout" if item["slot"] == "main_white_bg" else "scene",
+                        strength_preset=p.get("strength_preset"),
                     )
                     created.append(asset.id)
                 except ComfyUIProviderError as exc:

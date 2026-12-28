@@ -15,11 +15,48 @@ Currently auto-detects and builds ComfyUI 0.50+ API-format workflows for:
 
 from __future__ import annotations
 
+import copy
 from typing import Any, Dict, List, Optional, Tuple
 
 
 ZIMAGE_MODEL_TAG = "comfyui:z-image-turbo"
 WAN22_I2V_MODEL_TAG = "comfyui:wan2.2-i2v-4step"
+
+# Evidence-backed Z-Image Turbo I2I tuning tiers (9-point sweep, RTX 5060 Ti, 4:5).
+I2I_STRENGTH_PRESETS: Dict[str, Dict[str, float]] = {
+    "faithful": {"denoise": 0.55, "shift": 2.5},
+    "balanced": {"denoise": 0.65, "shift": 3.0},
+    "creative": {"denoise": 0.72, "shift": 3.0},
+}
+
+
+def apply_i2i_strength_override(workflow: Dict[str, Any], preset: Optional[str]) -> Dict[str, Any]:
+    """Return a copy of ``workflow`` with KSampler denoise & AuraFlow shift tuned for ``preset``.
+
+    Pure text-to-image workflows (no ``LoadImage`` / ``VAEEncode``) are returned untouched.
+    """
+    if not preset or preset not in I2I_STRENGTH_PRESETS:
+        return workflow
+    has_vae_encode = any(
+        isinstance(node, dict) and node.get("class_type") == "VAEEncode"
+        for node in workflow.values()
+    )
+    if not has_vae_encode:
+        return workflow
+    params = I2I_STRENGTH_PRESETS[preset]
+    cloned = copy.deepcopy(workflow)
+    for node in cloned.values():
+        if not isinstance(node, dict):
+            continue
+        ctype = node.get("class_type")
+        inputs = node.get("inputs")
+        if not isinstance(inputs, dict):
+            continue
+        if ctype == "KSampler" and "denoise" in inputs:
+            inputs["denoise"] = params["denoise"]
+        elif ctype == "ModelSamplingAuraFlow" and "shift" in inputs:
+            inputs["shift"] = params["shift"]
+    return cloned
 
 
 def snap_dim(value: int, *, multiple: int = 16, minimum: int = 256, maximum: int = 1536) -> int:
@@ -371,19 +408,19 @@ def detect_local_comfyui_presets(available_models: Dict[str, List[str]]) -> Dict
             unet_name=z_unet, clip_name=z_clip, vae_name=z_vae
         )
         workflows["scene"] = build_z_image_turbo_i2i_workflow(
-            unet_name=z_unet, clip_name=z_clip, vae_name=z_vae, denoise=0.72, filename_prefix="lumenx_commerce/scene"
+            unet_name=z_unet, clip_name=z_clip, vae_name=z_vae, denoise=0.65, filename_prefix="lumenx_commerce/scene"
         )
         workflows["inpaint"] = build_z_image_turbo_i2i_workflow(
-            unet_name=z_unet, clip_name=z_clip, vae_name=z_vae, denoise=0.58, filename_prefix="lumenx_commerce/inpaint"
+            unet_name=z_unet, clip_name=z_clip, vae_name=z_vae, denoise=0.55, filename_prefix="lumenx_commerce/inpaint"
         )
         workflows["upscale"] = build_z_image_turbo_i2i_workflow(
-            unet_name=z_unet, clip_name=z_clip, vae_name=z_vae, denoise=0.38, filename_prefix="lumenx_commerce/upscale"
+            unet_name=z_unet, clip_name=z_clip, vae_name=z_vae, denoise=0.35, filename_prefix="lumenx_commerce/upscale"
         )
         workflows["cutout"] = build_z_image_turbo_i2i_workflow(
-            unet_name=z_unet, clip_name=z_clip, vae_name=z_vae, denoise=0.78, filename_prefix="lumenx_commerce/cutout"
+            unet_name=z_unet, clip_name=z_clip, vae_name=z_vae, denoise=0.68, filename_prefix="lumenx_commerce/cutout"
         )
         workflows["tryon"] = build_z_image_turbo_i2i_workflow(
-            unet_name=z_unet, clip_name=z_clip, vae_name=z_vae, denoise=0.72, filename_prefix="lumenx_commerce/tryon"
+            unet_name=z_unet, clip_name=z_clip, vae_name=z_vae, denoise=0.65, filename_prefix="lumenx_commerce/tryon"
         )
         detected.append(
             {
@@ -395,12 +432,12 @@ def detect_local_comfyui_presets(available_models: Dict[str, List[str]]) -> Dict
                 "files": {"unet": z_unet, "text_encoder": z_clip, "vae": z_vae},
             }
         )
-        notes["scene_t2i"] = "Native Z-Image Turbo text-to-image (8 steps, cfg 1.0)."
-        notes["scene"] = "Z-Image Turbo image-to-image conditioned on SKU photo (denoise 0.72)."
-        notes["inpaint"] = "Z-Image Turbo guided edit / refine (denoise 0.58)."
-        notes["upscale"] = "Z-Image Turbo detail refine (denoise 0.38)."
-        notes["cutout"] = "Prompt-guided Z-Image Turbo approximation (no BiRefNet/RMBG node installed)."
-        notes["tryon"] = "Prompt-guided Z-Image Turbo approximation (no dedicated try-on node installed)."
+        notes["scene_t2i"] = "Native Z-Image Turbo text-to-image (8 steps, cfg 1.0, shift 3.0)."
+        notes["scene"] = "Z-Image Turbo I2I tuned sweet spot (denoise 0.65, shift 3.0, 8 steps)."
+        notes["inpaint"] = "Z-Image Turbo guided refine (denoise 0.55, shift 3.0, 8 steps)."
+        notes["upscale"] = "Z-Image Turbo detail refine (denoise 0.35, shift 3.0, 8 steps)."
+        notes["cutout"] = "Prompt-guided Z-Image Turbo approximation (denoise 0.68; no BiRefNet/RMBG node installed)."
+        notes["tryon"] = "Prompt-guided Z-Image Turbo approximation (denoise 0.65; no dedicated try-on node installed)."
 
     # 2. Detect Wan 2.2 I2V 14B dual-noise family
     wan_high = _find_first(diff_models, lambda s: "wan2.2" in s and "i2v" in s and "high_noise" in s)

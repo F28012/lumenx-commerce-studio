@@ -19,6 +19,9 @@ from PIL import Image
 
 from src.apps.comic_gen.api import create_app
 from src.apps.commerce.comfyui_presets import (
+    apply_i2i_strength_override,
+    build_z_image_turbo_i2i_workflow,
+    build_z_image_turbo_t2i_workflow,
     detect_local_comfyui_presets,
     image_dimensions_for_comfy,
     wan_dimensions_for_aspect,
@@ -280,6 +283,26 @@ def test_build_image_prompt_avoids_text_overlay_leakage():
     )
     assert "zero overlaid text" not in text_prompt.lower()
     assert "SUMMER SALE" in text_prompt
+
+
+def test_apply_i2i_strength_override():
+    i2i = build_z_image_turbo_i2i_workflow(unet_name="z", clip_name="c", vae_name="v", denoise=0.65, shift=3.0)
+    t2i = build_z_image_turbo_t2i_workflow(unet_name="z", clip_name="c", vae_name="v", shift=3.0)
+
+    faithful = apply_i2i_strength_override(i2i, "faithful")
+    assert faithful["8"]["inputs"]["denoise"] == 0.55
+    assert faithful["4"]["inputs"]["shift"] == 2.5
+    # Original workflow must not be mutated
+    assert i2i["8"]["inputs"]["denoise"] == 0.65
+
+    creative = apply_i2i_strength_override(i2i, "creative")
+    assert creative["8"]["inputs"]["denoise"] == 0.72
+    assert creative["4"]["inputs"]["shift"] == 3.0
+
+    # Pure T2I workflows must stay untouched
+    untouched = apply_i2i_strength_override(t2i, "faithful")
+    assert untouched["8"]["inputs"]["denoise"] == 1.0
+    assert untouched["4"]["inputs"]["shift"] == 3.0
 
 
 def test_commerce_api_end_to_end_local_pipeline(tmp_path: Path):

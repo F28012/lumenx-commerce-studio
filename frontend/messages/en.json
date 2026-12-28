@@ -3436,6 +3436,23 @@
         "custom": "Custom W×H..."
       }
     },
+    "strength": {
+      "label": "I2I Strength (ComfyUI Z-Image Turbo)",
+      "options": {
+        "faithful": {
+          "label": "Faithful",
+          "desc": "Locks shape & texture"
+        },
+        "balanced": {
+          "label": "Balanced",
+          "desc": "Accurate + natural scene"
+        },
+        "creative": {
+          "label": "Creative",
+          "desc": "Stronger scene change"
+        }
+      }
+    },
     "image": {
       "heading": "Cross-Border Image Studio",
       "slotLabel": "Marketplace Slot",

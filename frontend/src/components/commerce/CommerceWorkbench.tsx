@@ -40,6 +40,13 @@ import ProvidersPanel from "./ProvidersPanel";
 
 type SubTab = "skus" | "image" | "suite" | "video" | "lineage" | "providers";
 type ImageAspectId = "auto" | "1:1" | "4:5" | "3:4" | "9:16" | "4:3" | "16:9" | "custom";
+type StrengthPresetId = "faithful" | "balanced" | "creative";
+
+const STRENGTH_PRESETS: { id: StrengthPresetId; params: string }[] = [
+  { id: "faithful", params: "denoise 0.55 · shift 2.5" },
+  { id: "balanced", params: "denoise 0.65 · shift 3.0" },
+  { id: "creative", params: "denoise 0.72 · shift 3.0" },
+];
 
 const ASPECT_RATIO_PRESETS: Record<Exclude<ImageAspectId, "auto" | "custom">, { width: number; height: number }> = {
   "1:1": { width: 1280, height: 1280 },
@@ -108,6 +115,7 @@ export default function CommerceWorkbench() {
   const [imgPrompt, setImgPrompt] = useState("");
   const [imgProvider, setImgProvider] = useState<ProviderId>("newbi");
   const [imgModel, setImgModel] = useState("muse-image");
+  const [imgStrength, setImgStrength] = useState<StrengthPresetId>("balanced");
 
   // Suite & Tools state
   const [selectedSuiteId, setSelectedSuiteId] = useState("amazon_us_listing_pack");
@@ -298,6 +306,7 @@ export default function CommerceWorkbench() {
         provider: imgProvider,
         model: imgModel,
         ...dims,
+        ...(imgProvider === "comfyui" ? { strength_preset: imgStrength } : {}),
       });
       await loadSkuDetail(selectedSku.id);
       toast.success(tt("imageQueued", { provider: imgProvider }));
@@ -323,6 +332,7 @@ export default function CommerceWorkbench() {
         main_height: mainDims.height,
         secondary_width: secondaryDims.width,
         secondary_height: secondaryDims.height,
+        ...(imgProvider === "comfyui" ? { strength_preset: imgStrength } : {}),
       });
       await loadSkuDetail(selectedSku.id);
       toast.success(tt("suiteQueued"));
@@ -779,6 +789,39 @@ export default function CommerceWorkbench() {
                     <span className="text-[0.6875rem] text-text-muted">{t("aspect.customHint")}</span>
                   </div>
                 )}
+                {imgProvider === "comfyui" && (
+                  <div className="space-y-1.5 rounded-lg border border-border bg-elevated px-3 py-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-foreground">{t("strength.label")}</span>
+                      <span className="font-mono text-[0.6875rem] text-text-muted">
+                        {STRENGTH_PRESETS.find((p) => p.id === imgStrength)?.params}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {STRENGTH_PRESETS.map((preset) => {
+                        const active = imgStrength === preset.id;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => setImgStrength(preset.id)}
+                            aria-pressed={active}
+                            className={`rounded-md border px-2.5 py-2 text-left transition-colors ${
+                              active
+                                ? "border-primary bg-primary/15 text-foreground"
+                                : "border-border bg-surface/60 text-text-secondary hover:text-foreground hover:bg-hover-bg"
+                            }`}
+                          >
+                            <div className="text-xs font-semibold">{t(`strength.options.${preset.id}.label`)}</div>
+                            <div className="text-[0.625rem] text-text-muted mt-0.5 leading-snug">
+                              {t(`strength.options.${preset.id}.desc`)}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
                 <label className="block space-y-1 text-xs">
                   <span className="text-text-secondary">{t("image.promptLabel")}</span>
                   <textarea
@@ -907,6 +950,31 @@ export default function CommerceWorkbench() {
                       )}
                     </div>
                   </div>
+                  {imgProvider === "comfyui" && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-elevated px-3 py-2 text-xs">
+                      <span className="text-text-secondary">{t("strength.label")}</span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {STRENGTH_PRESETS.map((preset) => {
+                          const active = imgStrength === preset.id;
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() => setImgStrength(preset.id)}
+                              aria-pressed={active}
+                              className={`rounded-md border px-2.5 py-1 text-[0.6875rem] font-medium transition-colors ${
+                                active
+                                  ? "border-primary bg-primary/15 text-foreground"
+                                  : "border-border bg-surface/60 text-text-secondary hover:text-foreground hover:bg-hover-bg"
+                              }`}
+                            >
+                              {t(`strength.options.${preset.id}.label`)}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                   <div className="flex items-center justify-end gap-2">
                     <button
                       type="button"

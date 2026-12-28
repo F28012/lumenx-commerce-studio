@@ -277,6 +277,7 @@ export const commerceApi = {
     model: string;
     width?: number;
     height?: number;
+    strength_preset?: "faithful" | "balanced" | "creative";
   }) => requestJson<CommerceJob>("/commerce/jobs/image", { method: "POST", body: JSON.stringify(payload) }),
   createSuiteJob: (payload: {
     sku_id: string;
@@ -290,6 +291,7 @@ export const commerceApi = {
     main_height?: number;
     secondary_width?: number;
     secondary_height?: number;
+    strength_preset?: "faithful" | "balanced" | "creative";
   }) => requestJson<CommerceJob>("/commerce/jobs/suite", { method: "POST", body: JSON.stringify(payload) }),
   createToolJob: (payload: {
     sku_id: string;

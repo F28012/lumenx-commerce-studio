@@ -142,6 +142,7 @@ class ImageJobRequest(BaseModel):
     model: str = "muse-image"
     width: Optional[int] = None
     height: Optional[int] = None
+    strength_preset: Optional[str] = Field(default=None, pattern="^(faithful|balanced|creative)$")
 
 
 class SuiteJobRequest(BaseModel):
@@ -157,6 +158,7 @@ class SuiteJobRequest(BaseModel):
     main_height: Optional[int] = Field(default=None, ge=256, le=3000)
     secondary_width: Optional[int] = Field(default=None, ge=256, le=3000)
     secondary_height: Optional[int] = Field(default=None, ge=256, le=3000)
+    strength_preset: Optional[str] = Field(default=None, pattern="^(faithful|balanced|creative)$")
 
 
 class ToolJobRequest(BaseModel):

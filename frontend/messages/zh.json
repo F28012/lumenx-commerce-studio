@@ -3436,6 +3436,23 @@
         "custom": "自定义宽高..."
       }
     },
+    "strength": {
+      "label": "图生图强度（ComfyUI Z-Image Turbo）",
+      "options": {
+        "faithful": {
+          "label": "保真优先",
+          "desc": "稳锁产品结构与纹理"
+        },
+        "balanced": {
+          "label": "平衡推荐",
+          "desc": "结构准 + 自然融入场景"
+        },
+        "creative": {
+          "label": "创意换景",
+          "desc": "更强构图与背景变化"
+        }
+      }
+    },
     "image": {
       "heading": "跨境电商生图工作台",
       "slotLabel": "平台图位规范",
