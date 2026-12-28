@@ -153,6 +153,10 @@ class SuiteJobRequest(BaseModel):
     provider: ProviderId = ProviderId.NEWBI
     model: str = "muse-image"
     include_white_bg_compliance: bool = True
+    main_width: Optional[int] = Field(default=None, ge=256, le=3000)
+    main_height: Optional[int] = Field(default=None, ge=256, le=3000)
+    secondary_width: Optional[int] = Field(default=None, ge=256, le=3000)
+    secondary_height: Optional[int] = Field(default=None, ge=256, le=3000)
 
 
 class ToolJobRequest(BaseModel):

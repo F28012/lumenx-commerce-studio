@@ -11,9 +11,16 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from ...models.comfyui_provider import ComfyUIProvider, ComfyUIProviderError
+from ...models.comfyui_provider import ComfyUIProvider, ComfyUIProviderError, workflow_uses_placeholder
 from ...models.newbi_provider import NewBiProvider, NewBiProviderError
 from ...utils import get_logger
+from .comfyui_presets import (
+    detect_local_comfyui_presets,
+    image_dimensions_for_comfy,
+    infer_comfyui_model_tag,
+    wan_dimensions_for_aspect,
+    wan_frame_count,
+)
 from .media_ops import (
     ffmpeg_available,
     fit_on_white_canvas,
@@ -52,6 +59,17 @@ from .presets import (
 from .storage import CommerceStorage
 
 logger = get_logger(__name__)
+
+
+def _api_size_for_dims(width: int, height: int, fallback: str = "1024x1024") -> str:
+    if width <= 0 or height <= 0:
+        return fallback
+    ratio = width / height
+    if ratio > 1.2:
+        return "1536x1024"
+    if ratio < 0.85:
+        return "1024x1536"
+    return "1024x1024"
 
 
 def _short_id(prefix: str) -> str:
@@ -145,6 +163,14 @@ class CommerceService:
             "devices": [],
             "error": None,
         }
+        detected_presets: List[Dict[str, Any]] = []
+        installed_models: Dict[str, List[str]] = {}
+        preset_notes: Dict[str, str] = {}
+        if probe_remote and comfy_info.get("reachable"):
+            installed_models = comfy.list_available_models()
+            preset_info = detect_local_comfyui_presets(installed_models)
+            detected_presets = preset_info["detected"]
+            preset_notes = preset_info["notes"]
         comfy_info.update(
             {
                 "id": "comfyui",
@@ -152,6 +178,9 @@ class CommerceService:
                 "configured_workflows": [
                     slot for slot, wf in settings.comfyui_workflows.items() if isinstance(wf, dict) and bool(wf)
                 ],
+                "installed_models": installed_models,
+                "detected_presets": detected_presets,
+                "preset_notes": preset_notes,
             }
         )
         return {
@@ -159,6 +188,42 @@ class CommerceService:
             "comfyui": comfy_info,
             "ffmpeg": ffmpeg_available(),
             "storage_root": str(self.storage.root),
+        }
+
+    def apply_local_comfyui_presets(self, *, overwrite: bool = True) -> Dict[str, Any]:
+        """Probe local ComfyUI models (zero-cost) and auto-install matching API workflow JSONs."""
+        comfy = self.get_comfyui_provider()
+        health = comfy.health_check()
+        if not health.get("reachable"):
+            raise ComfyUIProviderError(
+                health.get("error") or f"Cannot reach ComfyUI at {comfy.base_url}.",
+                code="unreachable",
+            )
+        models = comfy.list_available_models()
+        preset_info = detect_local_comfyui_presets(models)
+        if not preset_info["workflows"]:
+            return {
+                "applied_slots": [],
+                "detected": [],
+                "notes": {},
+                "settings": self.public_settings(),
+                "message": "No recognized local ComfyUI model packs found (expected Z-Image Turbo and/or Wan 2.2 I2V).",
+            }
+
+        settings = self.storage.get_settings()
+        merged = dict(settings.comfyui_workflows)
+        applied_slots: List[str] = []
+        for slot, wf in preset_info["workflows"].items():
+            if overwrite or not merged.get(slot):
+                merged[slot] = wf
+                applied_slots.append(slot)
+        updated = settings.model_copy(update={"comfyui_workflows": merged})
+        self.storage.save_settings(updated)
+        return {
+            "applied_slots": applied_slots,
+            "detected": preset_info["detected"],
+            "notes": preset_info["notes"],
+            "settings": self.public_settings(),
         }
 
     # ── SKUs ──
@@ -297,6 +362,13 @@ class CommerceService:
         locale = req.locale or sku.locale
         slot_spec = get_slot_spec(marketplace, req.slot)
         prompt = build_image_prompt(sku, marketplace=marketplace, slot_id=slot_spec["id"], locale=locale, user_prompt=req.prompt)
+        eff_w = req.width or slot_spec["width"]
+        eff_h = req.height or slot_spec["height"]
+        api_size = (
+            _api_size_for_dims(eff_w, eff_h, slot_spec.get("api_size", "1024x1024"))
+            if (req.width or req.height)
+            else slot_spec.get("api_size", "1024x1024")
+        )
         job = CommerceJob(
             id=_short_id("job"),
             sku_id=sku.id,
@@ -312,9 +384,9 @@ class CommerceService:
                 "slot": slot_spec["id"],
                 "locale": locale,
                 "prompt": prompt,
-                "width": req.width or slot_spec["width"],
-                "height": req.height or slot_spec["height"],
-                "api_size": slot_spec.get("api_size", "1024x1024"),
+                "width": eff_w,
+                "height": eff_h,
+                "api_size": api_size,
             },
         )
         self.storage.save_job(job)
@@ -343,6 +415,10 @@ class CommerceService:
                 "marketplace": marketplace,
                 "locale": locale,
                 "include_white_bg_compliance": req.include_white_bg_compliance,
+                "main_width": req.main_width,
+                "main_height": req.main_height,
+                "secondary_width": req.secondary_width,
+                "secondary_height": req.secondary_height,
                 "items": suite["items"],
             },
         )
@@ -502,28 +578,42 @@ class CommerceService:
 
         if provider == ProviderId.COMFYUI:
             settings = self.storage.get_settings()
+            effective_slot = comfy_slot
             workflow = settings.comfyui_workflows.get(comfy_slot)
+            # Fall back to pure text-to-image preset when no SKU reference image is attached.
+            if ref_path is None and comfy_slot == "scene":
+                t2i_wf = settings.comfyui_workflows.get("scene_t2i")
+                if t2i_wf:
+                    workflow = t2i_wf
+                    effective_slot = "scene_t2i"
             if not workflow:
                 raise ComfyUIProviderError(
-                    f"No ComfyUI workflow JSON configured for slot '{comfy_slot}'. Add one in Providers & ComfyUI settings.",
+                    f"No ComfyUI workflow JSON configured for slot '{comfy_slot}'. Click 'Auto-Configure Local Models' or add one in Providers & ComfyUI settings.",
                     code="workflow_not_configured",
                 )
+            needs_image = workflow_uses_placeholder(workflow, "PRODUCT_IMAGE")
+            if needs_image and ref_path is None:
+                raise ComfyUIProviderError(
+                    f"ComfyUI workflow '{effective_slot}' requires a product image. Upload a SKU photo first.",
+                    code="missing_input",
+                )
             comfy = self.get_comfyui_provider()
-            uploaded_name = comfy.upload_image(ref_path) if ref_path else ""
+            uploaded_name = comfy.upload_image(ref_path) if (needs_image and ref_path) else ""
+            comfy_w, comfy_h = image_dimensions_for_comfy(width, height, max_edge=1280)
             prompt_id = comfy.submit_workflow(
                 workflow,
                 variables={
                     "PRODUCT_IMAGE": uploaded_name,
                     "PROMPT": prompt,
                     "NEGATIVE_PROMPT": "blurry, watermark, distorted logo, low quality, extra text",
-                    "WIDTH": width,
-                    "HEIGHT": height,
+                    "WIDTH": comfy_w,
+                    "HEIGHT": comfy_h,
                     "SEED": int(time.time() * 1000) % 2_147_483_647,
                 },
             )
-            artifact = self._wait_for_comfy_artifact(comfy, prompt_id, preferred_kind="image")
+            artifact = self._wait_for_comfy_artifact(comfy, prompt_id, preferred_kind="image", max_wait_s=600.0)
             comfy.download_output(artifact, out_path)
-            used_model = f"comfyui:{comfy_slot}"
+            used_model = infer_comfyui_model_tag(workflow, effective_slot)
         else:
             newbi = self.get_newbi_provider()
             newbi.generate_image(
@@ -628,6 +718,18 @@ class CommerceService:
                     angle=item.get("angle", ""),
                 )
                 self._update_job(job, progress=min(95, int(idx / max(1, len(items)) * 90)), stage=f"shot_{idx}_of_{len(items)}")
+                is_main_shot = item.get("kind") == AssetKind.MAIN_WHITE_BG.value or item.get("slot") in {
+                    "main_white_bg", "hero_square", "pdp_hero",
+                }
+                override_w = p.get("main_width") if is_main_shot else p.get("secondary_width")
+                override_h = p.get("main_height") if is_main_shot else p.get("secondary_height")
+                eff_w = int(override_w or slot_spec["width"])
+                eff_h = int(override_h or slot_spec["height"])
+                api_size = (
+                    _api_size_for_dims(eff_w, eff_h, slot_spec.get("api_size", "1024x1024"))
+                    if (override_w or override_h)
+                    else slot_spec.get("api_size", "1024x1024")
+                )
                 try:
                     asset = self._generate_single_image(
                         sku=sku,
@@ -640,9 +742,9 @@ class CommerceService:
                         prompt=prompt,
                         provider=job.provider,
                         model=job.model,
-                        width=slot_spec["width"],
-                        height=slot_spec["height"],
-                        api_size=slot_spec.get("api_size", "1024x1024"),
+                        width=eff_w,
+                        height=eff_h,
+                        api_size=api_size,
                         comfy_slot="cutout" if item["slot"] == "main_white_bg" else "scene",
                     )
                     created.append(asset.id)
@@ -777,27 +879,37 @@ class CommerceService:
                 workflow = settings.comfyui_workflows.get("i2v")
                 if not workflow:
                     raise ComfyUIProviderError(
-                        "No ComfyUI workflow JSON configured for slot 'i2v'. Add a Wan/LTX workflow in Providers & ComfyUI settings.",
+                        "No ComfyUI workflow JSON configured for slot 'i2v'. Click 'Auto-Configure Local Models' or add a Wan/LTX workflow in Providers & ComfyUI settings.",
                         code="workflow_not_configured",
                     )
+                needs_image = workflow_uses_placeholder(workflow, "PRODUCT_IMAGE")
+                if needs_image and ref_path is None:
+                    raise ComfyUIProviderError(
+                        "Wan 2.2 I2V requires a starting product image. Upload a SKU photo first.",
+                        code="missing_input",
+                    )
                 comfy = self.get_comfyui_provider()
-                uploaded_name = comfy.upload_image(ref_path) if ref_path else ""
+                uploaded_name = comfy.upload_image(ref_path) if (needs_image and ref_path) else ""
+                wan_w, wan_h = wan_dimensions_for_aspect(p["aspect_ratio"])
+                frames = wan_frame_count(int(p["duration_sec"]), fps=24)
                 prompt_id = comfy.submit_workflow(
                     workflow,
                     variables={
                         "PRODUCT_IMAGE": uploaded_name,
                         "PROMPT": p["prompt"],
-                        "NEGATIVE_PROMPT": "blurry, flicker, morphing product, watermark",
+                        "NEGATIVE_PROMPT": "blurry, flicker, morphing product, distorted logo, watermark, low quality",
                         "DURATION": int(p["duration_sec"]),
-                        "WIDTH": 720 if p["aspect_ratio"] == "9:16" else 1280,
-                        "HEIGHT": 1280 if p["aspect_ratio"] == "9:16" else 720,
+                        "FRAME_COUNT": frames,
+                        "FPS": 24.0,
+                        "WIDTH": wan_w,
+                        "HEIGHT": wan_h,
                         "SEED": int(time.time() * 1000) % 2_147_483_647,
                     },
                 )
                 self._update_job(job, external_task_id=prompt_id, progress=45, stage="polling_comfyui")
-                artifact = self._wait_for_comfy_artifact(comfy, prompt_id, preferred_kind="video", max_wait_s=600.0)
+                artifact = self._wait_for_comfy_artifact(comfy, prompt_id, preferred_kind="video", max_wait_s=900.0)
                 comfy.download_output(artifact, out_path)
-                used_model = "comfyui:i2v"
+                used_model = infer_comfyui_model_tag(workflow, "i2v")
             else:
                 newbi = self.get_newbi_provider()
                 submit = newbi.create_video_task(

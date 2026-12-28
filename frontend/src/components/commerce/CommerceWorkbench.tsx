@@ -39,6 +39,32 @@ import LineagePanel from "./LineagePanel";
 import ProvidersPanel from "./ProvidersPanel";
 
 type SubTab = "skus" | "image" | "suite" | "video" | "lineage" | "providers";
+type ImageAspectId = "auto" | "1:1" | "4:5" | "3:4" | "9:16" | "4:3" | "16:9" | "custom";
+
+const ASPECT_RATIO_PRESETS: Record<Exclude<ImageAspectId, "auto" | "custom">, { width: number; height: number }> = {
+  "1:1": { width: 1280, height: 1280 },
+  "4:5": { width: 1024, height: 1280 },
+  "3:4": { width: 960, height: 1280 },
+  "9:16": { width: 720, height: 1280 },
+  "4:3": { width: 1280, height: 960 },
+  "16:9": { width: 1280, height: 720 },
+};
+
+const ASPECT_RATIO_IDS: ImageAspectId[] = ["auto", "1:1", "4:5", "3:4", "9:16", "4:3", "16:9", "custom"];
+
+function resolveAspectDims(
+  aspect: ImageAspectId,
+  customW: number,
+  customH: number
+): { width?: number; height?: number } {
+  if (aspect === "auto") return {};
+  if (aspect === "custom") {
+    const w = Math.max(256, Math.min(3000, Math.round(Number(customW) || 1024)));
+    const h = Math.max(256, Math.min(3000, Math.round(Number(customH) || 1024)));
+    return { width: w, height: h };
+  }
+  return ASPECT_RATIO_PRESETS[aspect];
+}
 
 const JOB_BADGE_CLASSES: Record<CommerceJob["status"], string> = {
   queued: "bg-status-pending-bg border-status-pending-border text-status-pending-fg",
@@ -76,12 +102,21 @@ export default function CommerceWorkbench() {
 
   // Image Studio state
   const [imgSlot, setImgSlot] = useState("lifestyle");
+  const [imgAspect, setImgAspect] = useState<ImageAspectId>("auto");
+  const [imgCustomW, setImgCustomW] = useState(1024);
+  const [imgCustomH, setImgCustomH] = useState(1280);
   const [imgPrompt, setImgPrompt] = useState("");
   const [imgProvider, setImgProvider] = useState<ProviderId>("newbi");
   const [imgModel, setImgModel] = useState("muse-image");
 
   // Suite & Tools state
   const [selectedSuiteId, setSelectedSuiteId] = useState("amazon_us_listing_pack");
+  const [suiteMainAspect, setSuiteMainAspect] = useState<ImageAspectId>("1:1");
+  const [suiteMainCustomW, setSuiteMainCustomW] = useState(1280);
+  const [suiteMainCustomH, setSuiteMainCustomH] = useState(1280);
+  const [suiteSecondaryAspect, setSuiteSecondaryAspect] = useState<ImageAspectId>("4:5");
+  const [suiteSecondaryCustomW, setSuiteSecondaryCustomW] = useState(1024);
+  const [suiteSecondaryCustomH, setSuiteSecondaryCustomH] = useState(1280);
   const [selectedTool, setSelectedTool] = useState<"cutout" | "tryon" | "inpaint" | "upscale">("cutout");
   const [toolPrompt, setToolPrompt] = useState("");
   const [toolProvider, setToolProvider] = useState<ProviderId>("newbi");
@@ -251,6 +286,7 @@ export default function CommerceWorkbench() {
     if (!selectedSku) return;
     try {
       const slot = currentMarketplace?.slots.find((s) => s.id === imgSlot);
+      const dims = resolveAspectDims(imgAspect, imgCustomW, imgCustomH);
       await commerceApi.createImageJob({
         sku_id: selectedSku.id,
         parent_asset_id: parentAssetId,
@@ -261,6 +297,7 @@ export default function CommerceWorkbench() {
         prompt: imgPrompt,
         provider: imgProvider,
         model: imgModel,
+        ...dims,
       });
       await loadSkuDetail(selectedSku.id);
       toast.success(tt("imageQueued", { provider: imgProvider }));
@@ -272,6 +309,8 @@ export default function CommerceWorkbench() {
   const handleSubmitSuiteJob = async () => {
     if (!selectedSku) return;
     try {
+      const mainDims = resolveAspectDims(suiteMainAspect, suiteMainCustomW, suiteMainCustomH);
+      const secondaryDims = resolveAspectDims(suiteSecondaryAspect, suiteSecondaryCustomW, suiteSecondaryCustomH);
       await commerceApi.createSuiteJob({
         sku_id: selectedSku.id,
         parent_asset_id: parentAssetId,
@@ -280,6 +319,10 @@ export default function CommerceWorkbench() {
         locale: selectedSku.locale,
         provider: imgProvider,
         model: imgModel,
+        main_width: mainDims.width,
+        main_height: mainDims.height,
+        secondary_width: secondaryDims.width,
+        secondary_height: secondaryDims.height,
       });
       await loadSkuDetail(selectedSku.id);
       toast.success(tt("suiteQueued"));
@@ -658,15 +701,29 @@ export default function CommerceWorkbench() {
                 <div>
                   <h2 className="text-sm font-semibold text-foreground">{t("image.heading")}</h2>
                   <p className="text-xs text-text-secondary mt-0.5">
-                    {currentMarketplace?.compliance_notes}
+                    {t.has(`image.slotGuides.${imgSlot}`)
+                      ? t(`image.slotGuides.${imgSlot}`)
+                      : currentMarketplace?.compliance_notes}
                   </p>
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
                   <label className="space-y-1 text-xs">
                     <span className="text-text-secondary">{t("image.slotLabel")}</span>
                     <select value={imgSlot} onChange={(e) => setImgSlot(e.target.value)} className="glass-input w-full text-xs">
                       {currentMarketplace?.slots.map((s) => (
                         <option key={s.id} value={s.id}>{s.label} ({s.width}×{s.height})</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="space-y-1 text-xs">
+                    <span className="text-text-secondary">{t("aspect.label")}</span>
+                    <select
+                      value={imgAspect}
+                      onChange={(e) => setImgAspect(e.target.value as ImageAspectId)}
+                      className="glass-input w-full text-xs"
+                    >
+                      {ASPECT_RATIO_IDS.map((id) => (
+                        <option key={id} value={id}>{t(`aspect.options.${id}`)}</option>
                       ))}
                     </select>
                   </label>
@@ -679,9 +736,49 @@ export default function CommerceWorkbench() {
                   </label>
                   <label className="space-y-1 text-xs">
                     <span className="text-text-secondary">{t("image.modelLabel")}</span>
-                    <input value={imgModel} onChange={(e) => setImgModel(e.target.value)} className="glass-input w-full text-xs font-mono" />
+                    {imgProvider === "comfyui" ? (
+                      <div className="glass-input w-full text-xs font-mono text-text-secondary flex items-center h-[34px]">
+                        {settings?.comfyui_workflows?.scene || settings?.comfyui_workflows?.scene_t2i
+                          ? JSON.stringify(settings.comfyui_workflows.scene || settings.comfyui_workflows.scene_t2i).toLowerCase().includes("z_image_turbo")
+                            ? "comfyui:z-image-turbo"
+                            : "comfyui:scene"
+                          : t("image.comfyModelUnset")}
+                      </div>
+                    ) : (
+                      <input value={imgModel} onChange={(e) => setImgModel(e.target.value)} className="glass-input w-full text-xs font-mono" />
+                    )}
                   </label>
                 </div>
+                {imgAspect === "custom" && (
+                  <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-elevated px-3 py-2.5 text-xs">
+                    <label className="inline-flex items-center gap-1.5">
+                      <span className="text-text-secondary">{t("aspect.width")}</span>
+                      <input
+                        type="number"
+                        min={256}
+                        max={3000}
+                        step={16}
+                        value={imgCustomW}
+                        onChange={(e) => setImgCustomW(Number(e.target.value) || 1024)}
+                        className="glass-input w-24 text-xs font-mono py-1"
+                      />
+                    </label>
+                    <span className="text-text-muted">×</span>
+                    <label className="inline-flex items-center gap-1.5">
+                      <span className="text-text-secondary">{t("aspect.height")}</span>
+                      <input
+                        type="number"
+                        min={256}
+                        max={3000}
+                        step={16}
+                        value={imgCustomH}
+                        onChange={(e) => setImgCustomH(Number(e.target.value) || 1280)}
+                        className="glass-input w-24 text-xs font-mono py-1"
+                      />
+                    </label>
+                    <span className="text-[0.6875rem] text-text-muted">{t("aspect.customHint")}</span>
+                  </div>
+                )}
                 <label className="block space-y-1 text-xs">
                   <span className="text-text-secondary">{t("image.promptLabel")}</span>
                   <textarea
@@ -729,6 +826,86 @@ export default function CommerceWorkbench() {
                         <div className="text-[0.6875rem] text-text-secondary mt-1">{suite.description}</div>
                       </button>
                     ))}
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 rounded-lg border border-border bg-elevated p-3 text-xs">
+                    <div className="space-y-1.5">
+                      <label className="block space-y-1">
+                        <span className="text-text-secondary">{t("aspect.mainLabel")}</span>
+                        <select
+                          value={suiteMainAspect}
+                          onChange={(e) => setSuiteMainAspect(e.target.value as ImageAspectId)}
+                          className="glass-input w-full text-xs"
+                        >
+                          {ASPECT_RATIO_IDS.map((id) => (
+                            <option key={id} value={id}>{t(`aspect.options.${id}`)}</option>
+                          ))}
+                        </select>
+                      </label>
+                      {suiteMainAspect === "custom" && (
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="number"
+                            min={256}
+                            max={3000}
+                            step={16}
+                            value={suiteMainCustomW}
+                            onChange={(e) => setSuiteMainCustomW(Number(e.target.value) || 1280)}
+                            className="glass-input w-full text-xs font-mono py-1"
+                            aria-label={t("aspect.width")}
+                          />
+                          <span className="text-text-muted">×</span>
+                          <input
+                            type="number"
+                            min={256}
+                            max={3000}
+                            step={16}
+                            value={suiteMainCustomH}
+                            onChange={(e) => setSuiteMainCustomH(Number(e.target.value) || 1280)}
+                            className="glass-input w-full text-xs font-mono py-1"
+                            aria-label={t("aspect.height")}
+                          />
+                        </div>
+                      )}
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="block space-y-1">
+                        <span className="text-text-secondary">{t("aspect.secondaryLabel")}</span>
+                        <select
+                          value={suiteSecondaryAspect}
+                          onChange={(e) => setSuiteSecondaryAspect(e.target.value as ImageAspectId)}
+                          className="glass-input w-full text-xs"
+                        >
+                          {ASPECT_RATIO_IDS.map((id) => (
+                            <option key={id} value={id}>{t(`aspect.options.${id}`)}</option>
+                          ))}
+                        </select>
+                      </label>
+                      {suiteSecondaryAspect === "custom" && (
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="number"
+                            min={256}
+                            max={3000}
+                            step={16}
+                            value={suiteSecondaryCustomW}
+                            onChange={(e) => setSuiteSecondaryCustomW(Number(e.target.value) || 1024)}
+                            className="glass-input w-full text-xs font-mono py-1"
+                            aria-label={t("aspect.width")}
+                          />
+                          <span className="text-text-muted">×</span>
+                          <input
+                            type="number"
+                            min={256}
+                            max={3000}
+                            step={16}
+                            value={suiteSecondaryCustomH}
+                            onChange={(e) => setSuiteSecondaryCustomH(Number(e.target.value) || 1280)}
+                            className="glass-input w-full text-xs font-mono py-1"
+                            aria-label={t("aspect.height")}
+                          />
+                        </div>
+                      )}
+                    </div>
                   </div>
                   <div className="flex items-center justify-end gap-2">
                     <button
@@ -815,6 +992,7 @@ export default function CommerceWorkbench() {
                     <select value={videoAspect} onChange={(e) => setVideoAspect(e.target.value)} className="glass-input text-xs">
                       <option value="16:9">{t("video.aspect16x9")}</option>
                       <option value="9:16">{t("video.aspect9x16")}</option>
+                      <option value="4:5">{t("video.aspect4x5")}</option>
                       <option value="1:1">{t("video.aspect1x1")}</option>
                     </select>
                     <select value={videoDuration} onChange={(e) => setVideoDuration(Number(e.target.value))} className="glass-input text-xs">
@@ -822,11 +1000,25 @@ export default function CommerceWorkbench() {
                       <option value={8}>{t("video.durationSec", { sec: 8 })}</option>
                       <option value={10}>{t("video.durationSec", { sec: 10 })}</option>
                     </select>
-                    <select value={videoModel} onChange={(e) => setVideoModel(e.target.value)} className="glass-input text-xs font-mono">
-                      {(presets?.recommended_models.newbi_video || ["doubao-seedance-2-0-fast-260128"]).map((m) => (
-                        <option key={m} value={m}>{m}</option>
-                      ))}
-                    </select>
+                    {videoProvider === "comfyui" ? (
+                      <div className="glass-input text-xs font-mono text-text-secondary flex items-center">
+                        {settings?.comfyui_workflows?.i2v
+                          ? JSON.stringify(settings.comfyui_workflows.i2v).toLowerCase().includes("wan2.2")
+                            ? "comfyui:wan2.2-i2v-4step"
+                            : "comfyui:i2v"
+                          : t("video.comfyModelUnset")}
+                      </div>
+                    ) : videoProvider === "local_ffmpeg" ? (
+                      <div className="glass-input text-xs font-mono text-text-secondary flex items-center">
+                        ffmpeg-kenburns
+                      </div>
+                    ) : (
+                      <select value={videoModel} onChange={(e) => setVideoModel(e.target.value)} className="glass-input text-xs font-mono">
+                        {(presets?.recommended_models.newbi_video || ["doubao-seedance-2-0-fast-260128"]).map((m) => (
+                          <option key={m} value={m}>{m}</option>
+                        ))}
+                      </select>
+                    )}
                   </div>
                   <textarea
                     rows={2}

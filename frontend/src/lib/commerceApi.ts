@@ -155,6 +155,16 @@ export interface ProviderStatusResponse {
     reachable: boolean | null;
     devices: { name?: string; type?: string; vram_total_mb?: number; vram_free_mb?: number }[];
     configured_workflows: string[];
+    installed_models?: Record<string, string[]>;
+    detected_presets?: {
+      id: string;
+      label: string;
+      tag: string;
+      kind: string;
+      slots: string[];
+      files: Record<string, string | null>;
+    }[];
+    preset_notes?: Record<string, string>;
     error: string | null;
   };
   ffmpeg: {
@@ -212,6 +222,14 @@ export const commerceApi = {
     requestJson<ProviderStatusResponse>(`/commerce/providers/status?probe=${probe ? "true" : "false"}`),
   probeNewBi: () => requestJson<Record<string, unknown>>("/commerce/providers/probe-newbi", { method: "POST" }),
   probeComfyUI: () => requestJson<Record<string, unknown>>("/commerce/providers/probe-comfyui", { method: "POST" }),
+  applyComfyUILocalPresets: (overwrite = true) =>
+    requestJson<{
+      applied_slots: string[];
+      detected: { id: string; label: string; tag: string; kind: string; slots: string[] }[];
+      notes: Record<string, string>;
+      settings: CommerceSettings;
+      message?: string;
+    }>(`/commerce/providers/comfyui/apply-local-presets?overwrite=${overwrite ? "true" : "false"}`, { method: "POST" }),
   getSettings: () => requestJson<CommerceSettings>("/commerce/settings"),
   updateSettings: (payload: Partial<CommerceSettings>) =>
     requestJson<CommerceSettings>("/commerce/settings", { method: "PUT", body: JSON.stringify(payload) }),
@@ -257,6 +275,8 @@ export const commerceApi = {
     prompt: string;
     provider: ProviderId;
     model: string;
+    width?: number;
+    height?: number;
   }) => requestJson<CommerceJob>("/commerce/jobs/image", { method: "POST", body: JSON.stringify(payload) }),
   createSuiteJob: (payload: {
     sku_id: string;
@@ -266,6 +286,10 @@ export const commerceApi = {
     locale: string;
     provider: ProviderId;
     model: string;
+    main_width?: number;
+    main_height?: number;
+    secondary_width?: number;
+    secondary_height?: number;
   }) => requestJson<CommerceJob>("/commerce/jobs/suite", { method: "POST", body: JSON.stringify(payload) }),
   createToolJob: (payload: {
     sku_id: string;

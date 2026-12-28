@@ -2,11 +2,11 @@
 
 import { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
-import { CheckCircle2, Cpu, Cloud, RefreshCw, Save, XCircle } from "lucide-react";
+import { CheckCircle2, Cpu, Cloud, RefreshCw, Save, Wand2, XCircle } from "lucide-react";
 import { commerceApi, type CommerceSettings, type ProviderStatusResponse } from "@/lib/commerceApi";
 import { toast } from "@/store/toastStore";
 
-const COMFY_SLOTS = ["cutout", "scene", "tryon", "inpaint", "upscale", "i2v"] as const;
+const COMFY_SLOTS = ["cutout", "scene", "scene_t2i", "tryon", "inpaint", "upscale", "i2v"] as const;
 
 interface ProvidersPanelProps {
   status: ProviderStatusResponse | null;
@@ -20,6 +20,7 @@ export default function ProvidersPanel({ status, settings, onRefresh, onSettings
   const tt = useTranslations("commerce.toasts");
 
   const [probing, setProbing] = useState(false);
+  const [applyingPresets, setApplyingPresets] = useState(false);
   const [saving, setSaving] = useState(false);
   const [comfyUrl, setComfyUrl] = useState(settings?.comfyui_base_url || "http://127.0.0.1:8188");
   const [newbiUrl, setNewbiUrl] = useState(settings?.newbi_base_url || "https://api.new.bi");
@@ -43,6 +44,29 @@ export default function ProvidersPanel({ status, settings, onRefresh, onSettings
       toast.error(err instanceof Error ? err.message : tt("probeFailed"));
     } finally {
       setProbing(false);
+    }
+  };
+
+  const handleApplyLocalPresets = async () => {
+    setApplyingPresets(true);
+    try {
+      const result = await commerceApi.applyComfyUILocalPresets(true);
+      onSettingsSaved(result.settings);
+      await onRefresh(true);
+      if (result.applied_slots.length > 0) {
+        toast.success(
+          tt("comfyPresetsApplied", {
+            count: result.applied_slots.length,
+            slots: result.applied_slots.join(", "),
+          })
+        );
+      } else {
+        toast.error(result.message || tt("comfyPresetsEmpty"));
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : tt("comfyPresetsFailed"));
+    } finally {
+      setApplyingPresets(false);
     }
   };
 
@@ -86,15 +110,26 @@ export default function ProvidersPanel({ status, settings, onRefresh, onSettings
           <h3 className="text-base font-semibold text-foreground">{t("heading")}</h3>
           <p className="text-xs text-text-secondary">{t("subtitle")}</p>
         </div>
-        <button
-          type="button"
-          onClick={handleProbe}
-          disabled={probing}
-          className="inline-flex items-center gap-2 rounded-lg bg-primary px-3.5 py-2 text-xs font-semibold text-on-accent hover:bg-primary-hover disabled:opacity-50 transition-colors"
-        >
-          <RefreshCw size={13} className={probing ? "animate-spin" : ""} />
-          {t("probeBtn")}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleApplyLocalPresets}
+            disabled={applyingPresets}
+            className="inline-flex items-center gap-2 rounded-lg border border-border bg-elevated px-3.5 py-2 text-xs font-medium text-foreground hover:bg-hover-bg disabled:opacity-50 transition-colors"
+          >
+            <Wand2 size={13} className={applyingPresets ? "animate-pulse" : ""} />
+            {applyingPresets ? t("autoConfigRunning") : t("autoConfigBtn")}
+          </button>
+          <button
+            type="button"
+            onClick={handleProbe}
+            disabled={probing}
+            className="inline-flex items-center gap-2 rounded-lg bg-primary px-3.5 py-2 text-xs font-semibold text-on-accent hover:bg-primary-hover disabled:opacity-50 transition-colors"
+          >
+            <RefreshCw size={13} className={probing ? "animate-spin" : ""} />
+            {t("probeBtn")}
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
@@ -141,6 +176,14 @@ export default function ProvidersPanel({ status, settings, onRefresh, onSettings
           <div className="text-xs text-text-secondary space-y-1">
             <div>{t("endpoint")} <span className="font-mono text-foreground">{status?.comfyui.base_url}</span></div>
             <div>{t("configuredSlots")} <span className="font-mono">{status?.comfyui.configured_workflows.join(", ") || t("noneYet")}</span></div>
+            {status?.comfyui.detected_presets?.length ? (
+              <div>
+                {t("detectedModels")}{" "}
+                <span className="font-mono text-foreground">
+                  {status.comfyui.detected_presets.map((p) => p.label).join(" · ")}
+                </span>
+              </div>
+            ) : null}
             {status?.comfyui.devices?.length ? (
               <div>GPU: <span className="font-mono">{status.comfyui.devices.map((d) => `${d.name} (${d.vram_total_mb}MB)`).join(", ")}</span></div>
             ) : null}
@@ -206,8 +249,13 @@ export default function ProvidersPanel({ status, settings, onRefresh, onSettings
           <p className="text-[0.6875rem] text-text-muted">
             {t("placeholders")} <code>{"{{PRODUCT_IMAGE}}"}</code>, <code>{"{{PROMPT}}"}</code>,{" "}
             <code>{"{{NEGATIVE_PROMPT}}"}</code>, <code>{"{{WIDTH}}"}</code>, <code>{"{{HEIGHT}}"}</code>,{" "}
-            <code>{"{{SEED}}"}</code>, <code>{"{{DURATION}}"}</code>.
+            <code>{"{{SEED}}"}</code>, <code>{"{{DURATION}}"}</code>, <code>{"{{FRAME_COUNT}}"}</code>, <code>{"{{FPS}}"}</code>.
           </p>
+          {status?.comfyui.preset_notes?.[activeSlot] && (
+            <div className="rounded-md border border-border bg-elevated px-2.5 py-1.5 text-[0.6875rem] text-text-secondary">
+              {status.comfyui.preset_notes[activeSlot]}
+            </div>
+          )}
           <textarea
             rows={10}
             value={workflowDraft}

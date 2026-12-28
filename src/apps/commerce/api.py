@@ -66,6 +66,17 @@ def probe_comfyui(request: Request):
     return _service(request).get_comfyui_provider().health_check()
 
 
+@router.post("/providers/comfyui/apply-local-presets")
+def apply_comfyui_local_presets(request: Request, overwrite: bool = Query(default=True)):
+    """Discover installed local ComfyUI models and apply matching API workflows."""
+    from ...models.comfyui_provider import ComfyUIProviderError
+
+    try:
+        return _service(request).apply_local_comfyui_presets(overwrite=overwrite)
+    except ComfyUIProviderError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
 @router.get("/settings")
 def get_settings(request: Request):
     return _service(request).public_settings()

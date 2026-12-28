@@ -18,7 +18,15 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from src.apps.comic_gen.api import create_app
-from src.models.comfyui_provider import ComfyUIProvider, render_workflow_template
+from src.apps.commerce.comfyui_presets import (
+    detect_local_comfyui_presets,
+    image_dimensions_for_comfy,
+    wan_dimensions_for_aspect,
+    wan_frame_count,
+)
+from src.apps.commerce.models import Marketplace, ProductSKU
+from src.apps.commerce.presets import build_image_prompt
+from src.models.comfyui_provider import ComfyUIProvider, render_workflow_template, workflow_uses_placeholder
 from src.models.newbi_provider import NewBiProvider
 
 
@@ -145,6 +153,133 @@ def test_comfyui_provider_placeholder_and_mocked_flow(tmp_path: Path):
     assert hist["status"] == "succeeded"
     out = comfy.download_output(hist["outputs"][0], tmp_path / "res.png")
     assert out.read_bytes() == png_bytes
+
+
+def test_comfyui_local_presets_and_video_output_classification(tmp_path: Path):
+    # Verify SaveVideo (ComfyUI 0.50+) outputs stored under "images" with animated/mp4 are classified as video.
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/system_stats":
+            return httpx.Response(200, json={"devices": [{"name": "RTX 5060 Ti", "type": "cuda"}]})
+        if request.url.path == "/models/diffusion_models":
+            return httpx.Response(
+                200,
+                json=[
+                    "z_image_turbo_bf16.safetensors",
+                    "wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors",
+                    "wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors",
+                ],
+            )
+        if request.url.path == "/models/loras":
+            return httpx.Response(
+                200,
+                json=[
+                    "wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors",
+                    "wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors",
+                ],
+            )
+        if request.url.path == "/models/text_encoders":
+            return httpx.Response(200, json=["qwen_3_4b.safetensors", "umt5_xxl_fp8_e4m3fn_scaled.safetensors"])
+        if request.url.path == "/models/vae":
+            return httpx.Response(200, json=["ae.safetensors", "wan_2.1_vae.safetensors"])
+        if request.url.path.startswith("/models/"):
+            return httpx.Response(200, json=[])
+        if request.url.path == "/history/vid_1":
+            return httpx.Response(
+                200,
+                json={
+                    "vid_1": {
+                        "status": {"completed": True, "status_str": "success"},
+                        "outputs": {
+                            "14": {
+                                "images": [
+                                    {
+                                        "filename": "clip_00001_.mp4",
+                                        "subfolder": "lumenx_commerce",
+                                        "type": "output",
+                                        "metadata": {"kind": "video", "width": 832, "height": 480},
+                                    }
+                                ],
+                                "animated": [True],
+                            }
+                        },
+                    }
+                },
+            )
+        return httpx.Response(404)
+
+    comfy = ComfyUIProvider(base_url="http://127.0.0.1:8188", client=httpx.Client(transport=httpx.MockTransport(handler)))
+
+    hist = comfy.poll_history("vid_1")
+    assert hist["status"] == "succeeded"
+    assert hist["outputs"][0]["kind"] == "video"
+
+    models = comfy.list_available_models()
+    preset_info = detect_local_comfyui_presets(models)
+    assert set(preset_info["slots"]) == {"cutout", "i2v", "inpaint", "scene", "scene_t2i", "tryon", "upscale"}
+    assert workflow_uses_placeholder(preset_info["workflows"]["scene"], "PRODUCT_IMAGE") is True
+    assert workflow_uses_placeholder(preset_info["workflows"]["scene_t2i"], "PRODUCT_IMAGE") is False
+    assert workflow_uses_placeholder(preset_info["workflows"]["i2v"], "FRAME_COUNT") is True
+
+    # Dimension & frame-count invariants
+    for ar in ("16:9", "9:16", "4:5", "1:1"):
+        w, h = wan_dimensions_for_aspect(ar)
+        assert w % 16 == 0 and h % 16 == 0
+    assert wan_dimensions_for_aspect("4:5") == (512, 640)
+    for sec in (3, 5, 8, 10):
+        frames = wan_frame_count(sec, fps=24)
+        assert (frames - 1) % 4 == 0 and 49 <= frames <= 121
+    iw, ih = image_dimensions_for_comfy(2000, 1464, max_edge=1280)
+    assert iw % 16 == 0 and ih % 16 == 0 and max(iw, ih) <= 1280
+
+    # End-to-end auto-configure API endpoint
+    app = create_app(data_dir=tmp_path / "data", load_config=False)
+    with TestClient(app) as client:
+        app.state.commerce_service._injected_comfyui = comfy
+        res = client.post("/commerce/providers/comfyui/apply-local-presets")
+        assert res.status_code == 200
+        body = res.json()
+        assert "i2v" in body["applied_slots"]
+        assert "scene_t2i" in body["applied_slots"]
+        st = client.get("/commerce/providers/status?probe=true").json()
+        assert len(st["comfyui"]["detected_presets"]) == 2
+        assert "i2v" in st["comfyui"]["configured_workflows"]
+
+
+def test_build_image_prompt_avoids_text_overlay_leakage():
+    sku = ProductSKU(
+        id="sku_1",
+        title="Matte Ceramic Travel Mug 16oz",
+        brand="LumenBrew",
+        category="kitchenware",
+        marketplace=Marketplace.AMAZON_US,
+        locale="en-US",
+        key_features=["Spill-proof lid", "Insulated double wall"],
+    )
+    prompt = build_image_prompt(
+        sku,
+        marketplace="amazon_us",
+        slot_id="lifestyle",
+        user_prompt="Minimalist white travel mug on oak countertop, no text overlay",
+    )
+    assert "Matte Ceramic Travel Mug 16oz" not in prompt
+    assert "LumenBrew" not in prompt
+    assert "Spill-proof lid" not in prompt
+    assert "zero overlaid text" in prompt.lower()
+
+    empty_prompt = build_image_prompt(sku, marketplace="amazon_us", slot_id="main_white_bg")
+    assert '"Matte Ceramic Travel Mug 16oz"' not in empty_prompt
+    assert "LumenBrew" not in empty_prompt
+    assert "Spill-proof lid" not in empty_prompt
+    assert "pure white #ffffff" in empty_prompt.lower()
+
+    text_prompt = build_image_prompt(
+        sku,
+        marketplace="amazon_us",
+        slot_id="aplus_banner",
+        user_prompt="Hero banner with text headline SUMMER SALE",
+    )
+    assert "zero overlaid text" not in text_prompt.lower()
+    assert "SUMMER SALE" in text_prompt
 
 
 def test_commerce_api_end_to_end_local_pipeline(tmp_path: Path):

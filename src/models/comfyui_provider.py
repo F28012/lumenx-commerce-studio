@@ -25,7 +25,10 @@ import httpx
 
 
 DEFAULT_COMFYUI_BASE_URL = "http://127.0.0.1:8188"
-WORKFLOW_SLOTS = ("cutout", "scene", "tryon", "inpaint", "upscale", "i2v")
+WORKFLOW_SLOTS = ("cutout", "scene", "scene_t2i", "tryon", "inpaint", "upscale", "i2v")
+MODEL_FOLDERS = ("diffusion_models", "loras", "text_encoders", "vae", "checkpoints", "upscale_models")
+VIDEO_SUFFIXES = (".mp4", ".mov", ".webm", ".mkv", ".avi", ".gif")
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
 class ComfyUIProviderError(RuntimeError):
@@ -43,6 +46,27 @@ def _normalize_comfy_url(raw: Optional[str]) -> str:
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         raise ComfyUIProviderError("Invalid COMFYUI_BASE_URL; must be an absolute http(s) URL.", code="invalid_base_url")
     return value
+
+
+def _is_loopback_url(url: str) -> bool:
+    host = (urlparse(url).hostname or "").strip().lower()
+    return host in _LOOPBACK_HOSTS
+
+
+def workflow_uses_placeholder(workflow: Dict[str, Any], key: str) -> bool:
+    """Return True if ``{{KEY}}`` appears anywhere inside a workflow JSON tree."""
+    token = f"{{{{{key}}}}}"
+
+    def _walk(node: Any) -> bool:
+        if isinstance(node, dict):
+            return any(_walk(v) for v in node.values())
+        if isinstance(node, list):
+            return any(_walk(v) for v in node)
+        if isinstance(node, str):
+            return token in node
+        return False
+
+    return _walk(workflow)
 
 
 def render_workflow_template(template: Dict[str, Any], variables: Dict[str, Any]) -> Dict[str, Any]:
@@ -89,7 +113,8 @@ class ComfyUIProvider:
             if self._client is not None:
                 response = self._client.request(method, url, timeout=req_timeout, **kwargs)
             else:
-                with httpx.Client(timeout=req_timeout, follow_redirects=True) as client:
+                trust_env = not _is_loopback_url(self.base_url)
+                with httpx.Client(timeout=req_timeout, follow_redirects=True, trust_env=trust_env) as client:
                     response = client.request(method, url, **kwargs)
         except httpx.HTTPError as exc:
             raise ComfyUIProviderError(
@@ -145,6 +170,21 @@ class ComfyUIProvider:
             "system": stats.get("system") if isinstance(stats, dict) else None,
             "error": None,
         }
+
+    def list_available_models(self, folders: tuple[str, ...] = MODEL_FOLDERS) -> Dict[str, List[str]]:
+        """Query ComfyUI /models/{folder} endpoints (zero-cost) to discover installed weights."""
+        discovered: Dict[str, List[str]] = {}
+        for folder in folders:
+            try:
+                resp = self._request("GET", f"/models/{folder}", timeout=10.0)
+                items = resp.json()
+                if isinstance(items, list):
+                    discovered[folder] = [str(item) for item in items if isinstance(item, str)]
+                else:
+                    discovered[folder] = []
+            except (ComfyUIProviderError, ValueError):
+                discovered[folder] = []
+        return discovered
 
     def upload_image(self, image_path: Path, *, overwrite: bool = True) -> str:
         """Upload a source product image to ComfyUI's /upload/image endpoint."""
@@ -216,16 +256,26 @@ class ComfyUIProvider:
         for node_out in outputs.values():
             if not isinstance(node_out, dict):
                 continue
+            node_animated = bool(node_out.get("animated"))
             for key in ("images", "gifs", "videos"):
                 items = node_out.get(key)
                 if not isinstance(items, list):
                     continue
                 for item in items:
                     if isinstance(item, dict) and item.get("filename"):
+                        filename = str(item["filename"])
+                        meta = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
+                        meta_kind = str(meta.get("kind") or "").lower()
+                        is_video = (
+                            key in ("gifs", "videos")
+                            or meta_kind == "video"
+                            or filename.lower().endswith(VIDEO_SUFFIXES)
+                            or (node_animated and key == "images" and meta_kind != "image")
+                        )
                         artifacts.append(
                             {
-                                "kind": "video" if key in ("gifs", "videos") else "image",
-                                "filename": item["filename"],
+                                "kind": "video" if is_video else "image",
+                                "filename": filename,
                                 "subfolder": item.get("subfolder", ""),
                                 "type": item.get("type", "output"),
                             }
