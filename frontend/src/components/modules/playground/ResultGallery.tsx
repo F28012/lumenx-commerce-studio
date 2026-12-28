@@ -258,28 +258,28 @@ export default function ResultGallery({ onLoadMore }: ResultGalleryProps = {}) {
   return (
     <div className="flex flex-col flex-1 overflow-hidden min-w-0">
       {/* Header */}
-      <div className="px-7 py-4 flex items-center justify-between border-b border-border-subtle shrink-0">
-        <div className="flex flex-col gap-1">
-          <span className="font-mono text-[0.6875rem] uppercase tracking-[0.18em] text-text-muted">
+      <div className="px-7 py-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-b border-border-subtle shrink-0">
+        <div className="flex flex-col gap-1 shrink-0">
+          <span className="font-mono text-[0.6875rem] uppercase tracking-[0.18em] text-text-muted whitespace-nowrap">
             RESULTS
           </span>
           <div className="flex items-center gap-2">
-            <span className="text-[2.125rem] leading-[1.1] font-semibold tracking-[-0.02em] text-foreground font-display atelier-display">
+            <span className="text-[1.75rem] xl:text-[2.125rem] leading-[1.1] font-semibold tracking-[-0.02em] text-foreground font-display atelier-display whitespace-nowrap">
               {t('results.title')}
             </span>
-            <span className="font-mono text-[0.625rem] bg-elevated text-text-secondary rounded px-[6px] py-[1px]">
+            <span className="font-mono text-[0.625rem] bg-elevated text-text-secondary rounded px-[6px] py-[1px] shrink-0">
               {filtered.reduce((n, g) => n + g.outputs.length, 0)}
             </span>
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-[2px] bg-surface-inset rounded-full p-1 atelier-pill-tabs">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex items-center gap-[2px] bg-surface-inset rounded-full p-1 atelier-pill-tabs shrink-0">
             {filters.map((f) => (
               <button
                 key={f.key}
                 onClick={() => setActiveFilter(f.key)}
-                className={`rounded-full px-4 py-2 text-[0.8125rem] font-medium text-center transition-all cursor-pointer ${
+                className={`rounded-full px-3 py-1.5 text-[0.8125rem] font-medium text-center whitespace-nowrap shrink-0 transition-all cursor-pointer ${
                   activeFilter === f.key
                     ? 'bg-surface text-foreground atelier-pill-tab-active'
                     : 'text-text-muted hover:text-foreground hover:bg-hover-bg'
@@ -290,7 +290,7 @@ export default function ResultGallery({ onLoadMore }: ResultGalleryProps = {}) {
             ))}
           </div>
 
-          <div className="flex items-center gap-[2px] bg-surface-inset rounded-full p-1 atelier-pill-tabs">
+          <div className="flex items-center gap-[2px] bg-surface-inset rounded-full p-1 atelier-pill-tabs shrink-0">
             <button
               onClick={() => setViewMode('grid')}
               className={`rounded-full p-2 transition-all cursor-pointer ${

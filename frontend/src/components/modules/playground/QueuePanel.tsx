@@ -35,16 +35,16 @@ export default function QueuePanel() {
   const waiting = queue.length;
 
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className="relative shrink-0">
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className="inline-flex items-center gap-1.5 rounded-full border border-glass-border bg-surface-inset px-3.5 py-2 text-[0.8125rem] font-medium text-text-muted transition-colors cursor-pointer hover:bg-hover-bg hover:text-foreground"
+        className="inline-flex items-center gap-1.5 rounded-full border border-glass-border bg-surface-inset px-3 py-1.5 text-[0.8125rem] font-medium text-text-muted whitespace-nowrap shrink-0 transition-colors cursor-pointer hover:bg-hover-bg hover:text-foreground"
         title={t('queue.label')}
       >
-        <ListOrdered className="w-4 h-4" />
-        {t('queue.label')}
-        {waiting > 0 && <span className="font-mono text-[0.6875rem] text-accent">· {waiting}</span>}
+        <ListOrdered className="w-4 h-4 shrink-0" />
+        <span>{t('queue.label')}</span>
+        {waiting > 0 && <span className="font-mono text-[0.6875rem] text-accent whitespace-nowrap shrink-0">· {waiting}</span>}
       </button>
 
       {open && (
