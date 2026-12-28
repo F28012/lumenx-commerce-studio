@@ -271,3 +271,50 @@ async def upload_media(request: Request, file: UploadFile = File(...)):
 
 
 router.add_api_route("/upload", upload_media, methods=["POST"])
+
+
+# ---------------------------------------------------------------------------
+# Local ComfyUI model discovery (read-only, zero quota)
+# ---------------------------------------------------------------------------
+
+
+def list_local_models(request: Request):
+    """Discover installed local ComfyUI model files via shared Core adapter."""
+    from ...models.comfyui_provider import ComfyUIProvider, DEFAULT_COMFYUI_BASE_URL
+
+    env = getattr(request.app.state, "runtime_environment", None)
+    base_url = DEFAULT_COMFYUI_BASE_URL
+    if env is not None and hasattr(env, "get"):
+        configured = (env.get("COMFYUI_BASE_URL") or "").strip()
+        if configured:
+            base_url = configured
+
+    provider = ComfyUIProvider(base_url=base_url)
+    health = provider.health_check()
+    if not health.get("reachable"):
+        return {
+            "reachable": False,
+            "base_url": provider.base_url,
+            "devices": [],
+            "models": {},
+            "total_count": 0,
+            "error": health.get("error"),
+        }
+
+    models = provider.list_available_models()
+    total_count = sum(len(items) for items in models.values())
+    from ...models.comfyui_workflows import detect_local_comfyui_presets
+
+    preset_info = detect_local_comfyui_presets(models, filename_prefix_root="lumenx_playground")
+    return {
+        "reachable": True,
+        "base_url": provider.base_url,
+        "devices": health.get("devices") or [],
+        "models": models,
+        "total_count": total_count,
+        "runnable": [entry["id"] for entry in (preset_info.get("detected") or [])],
+        "error": None,
+    }
+
+
+router.add_api_route("/local-models", list_local_models, methods=["GET"])

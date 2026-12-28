@@ -27,6 +27,12 @@ from .models import (
     PlaygroundRequestReceipt,
 )
 from .storage import PlaygroundStorage
+from .comfyui_local import (
+    execute_local_comfyui_attempt,
+    is_local_comfyui_model,
+    resolve_comfyui_base_url,
+    validate_local_comfyui_request,
+)
 from .provider_video_execution import PlaygroundProviderVideoExecutionService
 from .happyhorse_video_admission import HappyHorseVideoAdmission, admitted_happyhorse_video_generation
 from .kling_video_admission import KlingVideoAdmission, admitted_kling_video_generation
@@ -199,7 +205,9 @@ class PlaygroundService:
             raise IntentValidationError("Qwen Image 2.0 requires an image mode")
         # New admission may freeze media and bind credentials before history is saved.
         self.storage.require_writable()
-        if request.mode in (PlaygroundMode.T2I, PlaygroundMode.I2I):
+        if is_local_comfyui_model(request.model_id):
+            validate_local_comfyui_request(gen)
+        elif request.mode in (PlaygroundMode.T2I, PlaygroundMode.I2I):
             self._admit_core_image_generation(gen)
         elif admitted_wan27_video_generation(request.mode, request.model_id):
             self._admit_core_video_generation(gen)
@@ -251,7 +259,9 @@ class PlaygroundService:
                         max_media_bytes=self._max_media_bytes,
                     )
                     mode = gen.mode
-                    if mode in (PlaygroundMode.T2I, PlaygroundMode.I2I):
+                    if is_local_comfyui_model(gen.model_id):
+                        runner._process_local_comfyui_generation(gen)
+                    elif mode in (PlaygroundMode.T2I, PlaygroundMode.I2I):
                         runner._process_image_generation(gen, allow_accepted_execution=allow_accepted_image_execution)
                     elif mode in (PlaygroundMode.T2V, PlaygroundMode.I2V, PlaygroundMode.R2V, PlaygroundMode.V2V):
                         runner._process_video_generation(gen)
@@ -531,6 +541,54 @@ class PlaygroundService:
                     **contract,
                 )
                 self._set_attempt(gen, idx, "pending", provider_execution=record.model_dump(mode="json"))
+
+    def _process_local_comfyui_generation(self, gen: PlaygroundGeneration) -> None:
+        base_url = resolve_comfyui_base_url(
+            runtime_environment=self.runtime_environment,
+            env=self._env,
+        )
+        failures: list[str] = []
+        for idx in range(gen.batch_size):
+            attempt_id = self._attempt_id(gen, idx)
+            try:
+                self.storage.require_writable()
+                self.storage.assert_claimed_generation(gen.id)
+                self._set_attempt(gen, idx, "processing")
+                if not self.storage.update_claimed_generation(gen):
+                    raise StorageConflictError(f"Generation {gen.id} is no longer processing")
+
+                result = execute_local_comfyui_attempt(
+                    gen=gen,
+                    attempt_id=attempt_id,
+                    data_dir=self.data_dir,
+                    base_url=base_url,
+                )
+                gen.outputs.append(
+                    PlaygroundOutput(
+                        id=str(uuid.uuid4()),
+                        media_path=result["media_path"],
+                        media_type=result["media_type"],
+                        thumbnail_path=None,
+                        saved_to_library=False,
+                        attempt_id=attempt_id,
+                    )
+                )
+                self._set_attempt(gen, idx, "completed")
+                if not self.storage.update_claimed_generation(gen):
+                    raise StorageConflictError(f"Generation {gen.id} is no longer processing")
+            except StorageError:
+                raise
+            except Exception as exc:
+                logger.error("Local ComfyUI generation %s batch %d failed: %s", gen.id, idx, exc)
+                failures.append(str(exc))
+                self._set_attempt(gen, idx, "failed", str(exc))
+                if not self.storage.update_claimed_generation(gen):
+                    if self.storage.get_generation(gen.id) is None:
+                        raise StorageConflictError(f"Generation {gen.id} is no longer processing")
+                    return
+
+        if failures and not gen.outputs:
+            raise RuntimeError(f"All {len(failures)} batch items failed: {failures[0]}")
 
     def _process_image_generation(self, gen: PlaygroundGeneration, *, allow_accepted_execution: bool) -> None:
         os.makedirs(self.image_output_dir, exist_ok=True)
