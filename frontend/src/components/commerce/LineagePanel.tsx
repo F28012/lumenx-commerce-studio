@@ -70,16 +70,16 @@ export default function LineagePanel({ lineage, onBranchFromAsset }: LineagePane
         </button>
       </div>
 
-      <div className="overflow-x-auto pb-2">
-        <div className="flex items-start gap-6 min-w-max">
+      <div className="overflow-x-auto pb-2 px-0.5">
+        <div className="flex items-start gap-3 xl:gap-4 min-w-max">
           {columns.map(([depth, nodes], colIdx) => (
-            <div key={depth} className="flex items-start gap-4">
+            <div key={depth} className="flex items-start gap-3 xl:gap-4 shrink-0">
               {colIdx > 0 && (
-                <div className="pt-16 text-text-muted">
-                  <ArrowRight size={18} />
+                <div className="pt-16 shrink-0 text-text-muted">
+                  <ArrowRight size={16} />
                 </div>
               )}
-              <div className="flex flex-col gap-3 w-64">
+              <div className="flex flex-col gap-3 w-52 2xl:w-64 shrink-0">
                 <div className="font-mono text-[0.6875rem] uppercase tracking-wider text-text-muted px-1">
                   {depth === 0 ? t("sourceLayer") : t("genLayer", { depth })}
                 </div>
@@ -97,8 +97,8 @@ export default function LineagePanel({ lineage, onBranchFromAsset }: LineagePane
                         ) : (
                           <img src={url} alt={node.title} className="w-full h-full object-cover" />
                         )}
-                        <span className="absolute top-2 left-2 inline-flex items-center gap-1 rounded-full bg-background/85 px-2 py-0.5 text-[0.625rem] font-mono uppercase text-foreground border border-border">
-                          {isVideo ? <Film size={10} /> : <ImageIcon size={10} />}
+                        <span className="absolute top-2 left-2 max-w-[calc(100%-1rem)] truncate inline-flex items-center gap-1 rounded-full bg-black/75 px-2 py-0.5 text-[0.625rem] font-mono uppercase text-white border border-black/40 backdrop-blur-sm">
+                          {isVideo ? <Film size={10} className="shrink-0" /> : <ImageIcon size={10} className="shrink-0" />}
                           {node.kind}
                         </span>
                       </div>
