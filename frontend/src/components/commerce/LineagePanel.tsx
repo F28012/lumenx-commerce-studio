@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
+import { useTranslations } from "next-intl";
 import { ArrowRight, ExternalLink, Film, Image as ImageIcon, Sparkles } from "lucide-react";
 import { resolveCommerceMediaUrl, type LineageGraph } from "@/lib/commerceApi";
 
@@ -10,6 +11,8 @@ interface LineagePanelProps {
 }
 
 export default function LineagePanel({ lineage, onBranchFromAsset }: LineagePanelProps) {
+  const t = useTranslations("commerce.lineage");
+
   const columns = useMemo(() => {
     if (!lineage || lineage.nodes.length === 0) return [];
     const byId = new Map(lineage.nodes.map((n) => [n.id, n]));
@@ -42,7 +45,7 @@ export default function LineagePanel({ lineage, onBranchFromAsset }: LineagePane
   if (!lineage || lineage.nodes.length === 0) {
     return (
       <div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-text-secondary">
-        Upload a product photo and generate white-bg, scene, tool, or video assets to inspect the full lineage graph.
+        {t("empty")}
       </div>
     );
   }
@@ -51,9 +54,9 @@ export default function LineagePanel({ lineage, onBranchFromAsset }: LineagePane
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h3 className="text-base font-semibold text-foreground">Asset Lineage Graph</h3>
+          <h3 className="text-base font-semibold text-foreground">{t("heading")}</h3>
           <p className="text-xs text-text-secondary">
-            {lineage.nodes.length} nodes · {lineage.edges.length} derivation links (source → derivatives → video)
+            {t("summary", { nodes: lineage.nodes.length, edges: lineage.edges.length })}
           </p>
         </div>
         <button
@@ -63,7 +66,7 @@ export default function LineagePanel({ lineage, onBranchFromAsset }: LineagePane
           }}
           className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-1.5 text-xs font-medium text-foreground hover:bg-hover-bg"
         >
-          Open Atelier Node Canvas <ExternalLink size={13} />
+          {t("openAtelier")} <ExternalLink size={13} />
         </button>
       </div>
 
@@ -78,7 +81,7 @@ export default function LineagePanel({ lineage, onBranchFromAsset }: LineagePane
               )}
               <div className="flex flex-col gap-3 w-64">
                 <div className="font-mono text-[0.6875rem] uppercase tracking-wider text-text-muted px-1">
-                  {depth === 0 ? "Source Layer" : `Generation Gen ${depth}`}
+                  {depth === 0 ? t("sourceLayer") : t("genLayer", { depth })}
                 </div>
                 {nodes.map((node) => {
                   const isVideo = node.mime_type.startsWith("video/");
@@ -117,7 +120,7 @@ export default function LineagePanel({ lineage, onBranchFromAsset }: LineagePane
                             onClick={() => onBranchFromAsset(node.id)}
                             className="w-full inline-flex items-center justify-center gap-1 rounded-md border border-border bg-elevated px-2 py-1 text-[0.6875rem] font-medium text-foreground hover:border-primary hover:text-primary transition-colors"
                           >
-                            <Sparkles size={11} /> Branch From This Asset
+                            <Sparkles size={11} /> {t("branchBtn")}
                           </button>
                         )}
                       </div>

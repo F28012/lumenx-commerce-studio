@@ -1,10 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslations } from "next-intl";
 import {
   Download,
   Film,
   GitBranch,
+  Globe,
   Image as ImageIcon,
   Layers,
   Loader2,
@@ -31,6 +33,7 @@ import {
   type ProviderStatusResponse,
   type StoryboardShot,
 } from "@/lib/commerceApi";
+import { useSettingsStore } from "@/store/settingsStore";
 import { toast } from "@/store/toastStore";
 import LineagePanel from "./LineagePanel";
 import ProvidersPanel from "./ProvidersPanel";
@@ -46,6 +49,11 @@ const JOB_BADGE_CLASSES: Record<CommerceJob["status"], string> = {
 };
 
 export default function CommerceWorkbench() {
+  const t = useTranslations("commerce");
+  const tt = useTranslations("commerce.toasts");
+  const locale = useSettingsStore((s) => s.locale);
+  const setLocale = useSettingsStore((s) => s.setLocale);
+
   const [subTab, setSubTab] = useState<SubTab>("skus");
   const [loading, setLoading] = useState(true);
   const [presets, setPresets] = useState<CommercePresets | null>(null);
@@ -134,11 +142,11 @@ export default function CommerceWorkbench() {
         await loadSkuDetail(firstId);
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to load commerce workbench");
+      toast.error(err instanceof Error ? err.message : tt("loadFailed"));
     } finally {
       setLoading(false);
     }
-  }, [loadSkuDetail]);
+  }, [loadSkuDetail, tt]);
 
   useEffect(() => {
     void bootstrap();
@@ -169,7 +177,7 @@ export default function CommerceWorkbench() {
 
   const handleCreateSku = async () => {
     if (!newSkuTitle.trim()) {
-      toast.error("Please enter a product SKU title.");
+      toast.error(tt("enterSkuTitle"));
       return;
     }
     try {
@@ -186,9 +194,9 @@ export default function CommerceWorkbench() {
       const listRes = await commerceApi.listSkus();
       setSkus(listRes.items);
       await handleSelectSku(sku);
-      toast.success(`Created SKU "${sku.title}".`);
+      toast.success(tt("skuCreated", { title: sku.title }));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to create SKU");
+      toast.error(err instanceof Error ? err.message : tt("skuCreateFailed"));
     }
   };
 
@@ -208,9 +216,9 @@ export default function CommerceWorkbench() {
           setLineage(null);
         }
       }
-      toast.success("SKU deleted.");
+      toast.success(tt("skuDeleted"));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Delete failed");
+      toast.error(err instanceof Error ? err.message : tt("deleteFailed"));
     }
   };
 
@@ -222,9 +230,9 @@ export default function CommerceWorkbench() {
       const listRes = await commerceApi.listSkus();
       setSkus(listRes.items);
       await loadSkuDetail(selectedSkuId);
-      toast.success("Uploaded product image.");
+      toast.success(tt("uploaded"));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Upload failed");
+      toast.error(err instanceof Error ? err.message : tt("uploadFailed"));
     }
   };
 
@@ -233,9 +241,9 @@ export default function CommerceWorkbench() {
     try {
       await commerceApi.formatWhiteBg(selectedSkuId, parentAssetId, 2000);
       await loadSkuDetail(selectedSkuId);
-      toast.success("Generated Amazon-compliant 2000×2000 pure-white main image locally (free).");
+      toast.success(tt("whiteBgDone"));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "White-BG formatting failed");
+      toast.error(err instanceof Error ? err.message : tt("whiteBgFailed"));
     }
   };
 
@@ -255,9 +263,9 @@ export default function CommerceWorkbench() {
         model: imgModel,
       });
       await loadSkuDetail(selectedSku.id);
-      toast.success(`Image job queued via ${imgProvider}.`);
+      toast.success(tt("imageQueued", { provider: imgProvider }));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to queue image job");
+      toast.error(err instanceof Error ? err.message : tt("imageQueueFailed"));
     }
   };
 
@@ -274,9 +282,9 @@ export default function CommerceWorkbench() {
         model: imgModel,
       });
       await loadSkuDetail(selectedSku.id);
-      toast.success("Suite batch job queued.");
+      toast.success(tt("suiteQueued"));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to queue suite job");
+      toast.error(err instanceof Error ? err.message : tt("suiteQueueFailed"));
     }
   };
 
@@ -284,7 +292,7 @@ export default function CommerceWorkbench() {
     if (!selectedSku) return;
     const sourceId = parentAssetId || selectedSku.primary_asset_id || assets.find((a) => a.mime_type.startsWith("image/"))?.id;
     if (!sourceId) {
-      toast.error("Upload a product image first.");
+      toast.error(tt("uploadFirst"));
       return;
     }
     try {
@@ -299,9 +307,9 @@ export default function CommerceWorkbench() {
         scale_factor: scaleFactor,
       });
       await loadSkuDetail(selectedSku.id);
-      toast.success(`Tool '${selectedTool}' queued via ${effectiveProvider}.`);
+      toast.success(tt("toolQueued", { tool: selectedTool, provider: effectiveProvider }));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to queue tool job");
+      toast.error(err instanceof Error ? err.message : tt("toolQueueFailed"));
     }
   };
 
@@ -321,11 +329,11 @@ export default function CommerceWorkbench() {
       await loadSkuDetail(selectedSku.id);
       toast.success(
         videoProvider === "local_ffmpeg"
-          ? "Local FFmpeg motion preview queued (free)."
-          : `Video job queued via ${videoProvider}.`
+          ? tt("videoLocalQueued")
+          : tt("videoQueued", { provider: videoProvider })
       );
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to queue video job");
+      toast.error(err instanceof Error ? err.message : tt("videoQueueFailed"));
     }
   };
 
@@ -340,9 +348,9 @@ export default function CommerceWorkbench() {
         num_shots: storyboardShotCount,
       });
       setStoryboardShots(res.shots);
-      toast.success(`Generated ${res.shots.length}-shot cross-border storyboard plan (free).`);
+      toast.success(tt("storyboardPlanned", { count: res.shots.length }));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to plan storyboard");
+      toast.error(err instanceof Error ? err.message : tt("storyboardPlanFailed"));
     }
   };
 
@@ -358,9 +366,9 @@ export default function CommerceWorkbench() {
         burn_subtitles: burnSubtitles,
       });
       await loadSkuDetail(selectedSku.id);
-      toast.success("FFmpeg storyboard assembly queued (free local MP4 render).");
+      toast.success(tt("storyboardRenderQueued"));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to render storyboard");
+      toast.error(err instanceof Error ? err.message : tt("storyboardRenderFailed"));
     }
   };
 
@@ -369,19 +377,19 @@ export default function CommerceWorkbench() {
     try {
       await commerceApi.deleteAsset(assetId);
       await loadSkuDetail(selectedSkuId);
-      toast.success("Asset deleted.");
+      toast.success(tt("assetDeleted"));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to delete asset");
+      toast.error(err instanceof Error ? err.message : tt("deleteFailed"));
     }
   };
 
   const tabs: { id: SubTab; label: string; icon: typeof Package }[] = [
-    { id: "skus", label: "SKUs & Pack", icon: Package },
-    { id: "image", label: "Image Studio", icon: ImageIcon },
-    { id: "suite", label: "Suite & Tools", icon: Layers },
-    { id: "video", label: "Video & Storyboard", icon: Film },
-    { id: "lineage", label: "Lineage Canvas", icon: GitBranch },
-    { id: "providers", label: "Providers & ComfyUI", icon: Settings2 },
+    { id: "skus", label: t("tabs.skus"), icon: Package },
+    { id: "image", label: t("tabs.image"), icon: ImageIcon },
+    { id: "suite", label: t("tabs.suite"), icon: Layers },
+    { id: "video", label: t("tabs.video"), icon: Film },
+    { id: "lineage", label: t("tabs.lineage"), icon: GitBranch },
+    { id: "providers", label: t("tabs.providers"), icon: Settings2 },
   ];
 
   return (
@@ -390,23 +398,44 @@ export default function CommerceWorkbench() {
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-glass-border pb-4">
         <div>
           <div className="font-mono text-[0.6875rem] uppercase tracking-[0.18em] text-primary mb-1">
-            Cross-Border AI Visual Studio
+            {t("eyebrow")}
           </div>
           <h1 className="font-display atelier-display text-2xl md:text-3xl font-bold text-foreground">
-            Commerce Workbench
+            {t("title")}
           </h1>
           <p className="text-xs md:text-sm text-text-secondary mt-1">
-            Amazon US · TikTok Shop · Shopify DTC — dual-mode Cloud API (`api.new.bi`) + Local ComfyUI &amp; FFmpeg.
+            {t("subtitle")}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center rounded-lg border border-border bg-surface p-0.5 text-xs font-medium">
+            <Globe size={13} className="mx-2 text-text-muted" />
+            <button
+              type="button"
+              onClick={() => setLocale("zh")}
+              className={`rounded-md px-2.5 py-1 transition-colors ${
+                locale === "zh" ? "bg-primary text-on-accent font-semibold" : "text-text-secondary hover:text-foreground"
+              }`}
+            >
+              中文
+            </button>
+            <button
+              type="button"
+              onClick={() => setLocale("en")}
+              className={`rounded-md px-2.5 py-1 transition-colors ${
+                locale === "en" ? "bg-primary text-on-accent font-semibold" : "text-text-secondary hover:text-foreground"
+              }`}
+            >
+              EN
+            </button>
+          </div>
           {selectedSku && (
             <a
               href={commerceApi.exportZipUrl(selectedSku.id)}
               className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-2 text-xs font-medium text-foreground hover:bg-hover-bg"
             >
-              <Download size={13} /> Export ZIP Pack
+              <Download size={13} /> {t("exportZip")}
             </a>
           )}
           <button
@@ -414,7 +443,7 @@ export default function CommerceWorkbench() {
             onClick={() => void bootstrap()}
             className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-2 text-xs font-medium text-foreground hover:bg-hover-bg"
           >
-            <RefreshCw size={13} /> Refresh
+            <RefreshCw size={13} /> {t("refresh")}
           </button>
         </div>
       </div>
@@ -443,7 +472,7 @@ export default function CommerceWorkbench() {
 
       {loading ? (
         <div className="flex items-center gap-2 text-sm text-text-secondary py-16 justify-center">
-          <Loader2 size={18} className="animate-spin" /> Loading commerce workspace...
+          <Loader2 size={18} className="animate-spin" /> {t("loading")}
         </div>
       ) : (
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
@@ -453,7 +482,7 @@ export default function CommerceWorkbench() {
             {subTab !== "providers" && subTab !== "skus" && (
               <div className="rounded-xl border border-glass-border bg-surface/70 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-3">
-                  <span className="text-xs font-medium text-text-secondary">Active SKU:</span>
+                  <span className="text-xs font-medium text-text-secondary">{t("activeSku")}</span>
                   <select
                     value={selectedSkuId || ""}
                     onChange={(e) => {
@@ -462,7 +491,7 @@ export default function CommerceWorkbench() {
                     }}
                     className="glass-input text-xs py-1.5"
                   >
-                    {skus.length === 0 && <option value="">Create a SKU first</option>}
+                    {skus.length === 0 && <option value="">{t("createSkuFirst")}</option>}
                     {skus.map((s) => (
                       <option key={s.id} value={s.id}>
                         {s.title} ({s.marketplace} · {s.locale})
@@ -472,7 +501,7 @@ export default function CommerceWorkbench() {
                 </div>
                 {parentAssetId && (
                   <span className="text-[0.6875rem] font-mono text-text-muted">
-                    Branch parent: {parentAssetId}
+                    {t("branchParent", { id: parentAssetId })}
                   </span>
                 )}
               </div>
@@ -483,19 +512,19 @@ export default function CommerceWorkbench() {
               <div className="space-y-5">
                 <div className="rounded-xl border border-glass-border bg-surface/80 p-5 space-y-4">
                   <h2 className="text-sm font-semibold text-foreground inline-flex items-center gap-2">
-                    <Plus size={15} className="text-primary" /> Create Cross-Border Product SKU
+                    <Plus size={15} className="text-primary" /> {t("skus.createHeading")}
                   </h2>
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                     <input
                       value={newSkuTitle}
                       onChange={(e) => setNewSkuTitle(e.target.value)}
-                      placeholder="Product title (e.g. Insulated Travel Mug 20oz)"
+                      placeholder={t("skus.titlePlaceholder")}
                       className="glass-input text-xs md:col-span-2"
                     />
                     <input
                       value={newSkuBrand}
                       onChange={(e) => setNewSkuBrand(e.target.value)}
-                      placeholder="Brand (optional)"
+                      placeholder={t("skus.brandPlaceholder")}
                       className="glass-input text-xs"
                     />
                     <select
@@ -519,23 +548,23 @@ export default function CommerceWorkbench() {
                     <input
                       value={newSkuCategory}
                       onChange={(e) => setNewSkuCategory(e.target.value)}
-                      placeholder="Category"
+                      placeholder={t("skus.categoryPlaceholder")}
                       className="glass-input text-xs"
                     />
                   </div>
                   <input
                     value={newSkuFeatures}
                     onChange={(e) => setNewSkuFeatures(e.target.value)}
-                    placeholder="Key selling points (comma-separated)"
+                    placeholder={t("skus.featuresPlaceholder")}
                     className="glass-input w-full text-xs"
                   />
                   <div className="flex justify-end">
                     <button
                       type="button"
                       onClick={() => void handleCreateSku()}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-medium text-foreground hover:bg-primary/90"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-on-accent hover:bg-primary-hover transition-colors"
                     >
-                      <Plus size={13} /> Create SKU
+                      <Plus size={13} /> {t("skus.createBtn")}
                     </button>
                   </div>
                 </div>
@@ -565,7 +594,7 @@ export default function CommerceWorkbench() {
                           <div className="flex-1 min-w-0">
                             <div className="text-sm font-semibold text-foreground truncate">{sku.title}</div>
                             <div className="text-[0.6875rem] font-mono text-text-muted mt-0.5">
-                              {sku.marketplace} · {sku.locale} · {sku.asset_count || 0} assets
+                              {sku.marketplace} · {sku.locale} · {t("skus.assetsCount", { count: sku.asset_count || 0 })}
                             </div>
                             <div className="text-xs text-text-secondary mt-1 line-clamp-1">
                               {sku.key_features.join(" · ")}
@@ -578,7 +607,7 @@ export default function CommerceWorkbench() {
                               void handleDeleteSku(sku.id);
                             }}
                             className="p-1.5 rounded-md text-text-muted hover:text-status-failed-fg hover:bg-surface"
-                            aria-label="Delete SKU"
+                            aria-label={t("skus.deleteAria")}
                           >
                             <Trash2 size={14} />
                           </button>
@@ -592,10 +621,8 @@ export default function CommerceWorkbench() {
                 {selectedSku && (
                   <div className="rounded-xl border border-glass-border bg-surface/80 p-5 flex flex-wrap items-center justify-between gap-3">
                     <div>
-                      <div className="text-sm font-semibold text-foreground">Source Product Photo ({selectedSku.title})</div>
-                      <div className="text-xs text-text-secondary">
-                        Upload a real PNG/JPG/WEBP photo, then generate a compliant 2000×2000 pure-white main image locally (free).
-                      </div>
+                      <div className="text-sm font-semibold text-foreground">{t("skus.sourcePhotoTitle", { title: selectedSku.title })}</div>
+                      <div className="text-xs text-text-secondary">{t("skus.sourcePhotoDesc")}</div>
                     </div>
                     <div className="flex flex-wrap gap-2">
                       <input
@@ -608,16 +635,16 @@ export default function CommerceWorkbench() {
                       <button
                         type="button"
                         onClick={() => fileInputRef.current?.click()}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-2 text-xs font-medium text-foreground hover:bg-primary/90"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-2 text-xs font-semibold text-on-accent hover:bg-primary-hover transition-colors"
                       >
-                        <Upload size={13} /> Upload Photo
+                        <Upload size={13} /> {t("skus.uploadBtn")}
                       </button>
                       <button
                         type="button"
                         onClick={() => void handleFormatWhiteBg()}
                         className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-elevated px-3.5 py-2 text-xs font-medium text-foreground hover:bg-hover-bg"
                       >
-                        <Sparkles size={13} /> 2000×2000 White BG (Free)
+                        <Sparkles size={13} /> {t("skus.whiteBgBtn")}
                       </button>
                     </div>
                   </div>
@@ -629,14 +656,14 @@ export default function CommerceWorkbench() {
             {subTab === "image" && (
               <div className="rounded-xl border border-glass-border bg-surface/80 p-5 space-y-4">
                 <div>
-                  <h2 className="text-sm font-semibold text-foreground">Cross-Border Image Studio</h2>
+                  <h2 className="text-sm font-semibold text-foreground">{t("image.heading")}</h2>
                   <p className="text-xs text-text-secondary mt-0.5">
                     {currentMarketplace?.compliance_notes}
                   </p>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   <label className="space-y-1 text-xs">
-                    <span className="text-text-secondary">Marketplace Slot</span>
+                    <span className="text-text-secondary">{t("image.slotLabel")}</span>
                     <select value={imgSlot} onChange={(e) => setImgSlot(e.target.value)} className="glass-input w-full text-xs">
                       {currentMarketplace?.slots.map((s) => (
                         <option key={s.id} value={s.id}>{s.label} ({s.width}×{s.height})</option>
@@ -644,38 +671,38 @@ export default function CommerceWorkbench() {
                     </select>
                   </label>
                   <label className="space-y-1 text-xs">
-                    <span className="text-text-secondary">Provider</span>
+                    <span className="text-text-secondary">{t("image.providerLabel")}</span>
                     <select value={imgProvider} onChange={(e) => setImgProvider(e.target.value as ProviderId)} className="glass-input w-full text-xs">
-                      <option value="newbi">api.new.bi (Cloud API — uses quota)</option>
-                      <option value="comfyui">ComfyUI (Local GPU workflow)</option>
+                      <option value="newbi">{t("image.providerNewbi")}</option>
+                      <option value="comfyui">{t("image.providerComfy")}</option>
                     </select>
                   </label>
                   <label className="space-y-1 text-xs">
-                    <span className="text-text-secondary">Model</span>
+                    <span className="text-text-secondary">{t("image.modelLabel")}</span>
                     <input value={imgModel} onChange={(e) => setImgModel(e.target.value)} className="glass-input w-full text-xs font-mono" />
                   </label>
                 </div>
                 <label className="block space-y-1 text-xs">
-                  <span className="text-text-secondary">Additional Scene Direction (English recommended)</span>
+                  <span className="text-text-secondary">{t("image.promptLabel")}</span>
                   <textarea
                     rows={3}
                     value={imgPrompt}
                     onChange={(e) => setImgPrompt(e.target.value)}
-                    placeholder="e.g. Placed on travertine stone countertop with soft golden morning light and subtle botanical shadow"
+                    placeholder={t("image.promptPlaceholder")}
                     className="glass-input w-full text-xs"
                   />
                 </label>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[0.6875rem] text-text-muted">
-                    {imgProvider === "newbi" ? "Paid cloud call — only triggered when you click Generate." : "Runs against configured local ComfyUI 'scene' workflow."}
+                    {imgProvider === "newbi" ? t("image.paidHint") : t("image.comfyHint")}
                   </span>
                   <button
                     type="button"
                     disabled={!selectedSku}
                     onClick={() => void handleSubmitImageJob()}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-medium text-foreground hover:bg-primary/90 disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-on-accent hover:bg-primary-hover disabled:opacity-50 transition-colors"
                   >
-                    <Wand2 size={13} /> Generate Image
+                    <Wand2 size={13} /> {t("image.generateBtn")}
                   </button>
                 </div>
               </div>
@@ -685,7 +712,7 @@ export default function CommerceWorkbench() {
             {subTab === "suite" && (
               <div className="space-y-5">
                 <div className="rounded-xl border border-glass-border bg-surface/80 p-5 space-y-4">
-                  <h2 className="text-sm font-semibold text-foreground">One-Click Listing Suite Generator</h2>
+                  <h2 className="text-sm font-semibold text-foreground">{t("suite.heading")}</h2>
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                     {presets?.suites.map((suite) => (
                       <button
@@ -708,15 +735,15 @@ export default function CommerceWorkbench() {
                       type="button"
                       disabled={!selectedSku}
                       onClick={() => void handleSubmitSuiteJob()}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-medium text-foreground hover:bg-primary/90 disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-on-accent hover:bg-primary-hover disabled:opacity-50 transition-colors"
                     >
-                      <Layers size={13} /> Run Batch Suite ({imgProvider})
+                      <Layers size={13} /> {t("suite.runBtn", { provider: imgProvider })}
                     </button>
                   </div>
                 </div>
 
                 <div className="rounded-xl border border-glass-border bg-surface/80 p-5 space-y-4">
-                  <h2 className="text-sm font-semibold text-foreground">AI Product Tools (Cutout / Try-On / Inpaint / Upscale)</h2>
+                  <h2 className="text-sm font-semibold text-foreground">{t("suite.toolsHeading")}</h2>
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
                     {presets?.tools.map((tool) => (
                       <button
@@ -741,15 +768,15 @@ export default function CommerceWorkbench() {
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                     <select value={toolProvider} onChange={(e) => setToolProvider(e.target.value as ProviderId)} className="glass-input text-xs">
-                      {selectedTool === "upscale" && <option value="local_pillow">Local Pillow Lanczos (Free)</option>}
-                      <option value="newbi">api.new.bi (Cloud API)</option>
-                      <option value="comfyui">ComfyUI (Local GPU)</option>
+                      {selectedTool === "upscale" && <option value="local_pillow">{t("suite.localPillowOption")}</option>}
+                      <option value="newbi">{t("suite.cloudOption")}</option>
+                      <option value="comfyui">{t("suite.comfyOption")}</option>
                     </select>
                     {selectedTool === "upscale" && (
                       <select value={scaleFactor} onChange={(e) => setScaleFactor(Number(e.target.value))} className="glass-input text-xs">
-                        <option value={2}>2× Upscale</option>
-                        <option value={3}>3× Upscale</option>
-                        <option value={4}>4× Upscale</option>
+                        <option value={2}>{t("suite.scaleOption", { factor: 2 })}</option>
+                        <option value={3}>{t("suite.scaleOption", { factor: 3 })}</option>
+                        <option value={4}>{t("suite.scaleOption", { factor: 4 })}</option>
                       </select>
                     )}
                   </div>
@@ -757,7 +784,7 @@ export default function CommerceWorkbench() {
                     rows={2}
                     value={toolPrompt}
                     onChange={(e) => setToolPrompt(e.target.value)}
-                    placeholder="Tool instruction prompt"
+                    placeholder={t("suite.promptPlaceholder")}
                     className="glass-input w-full text-xs"
                   />
                   <div className="flex justify-end">
@@ -765,9 +792,9 @@ export default function CommerceWorkbench() {
                       type="button"
                       disabled={!selectedSku}
                       onClick={() => void handleSubmitToolJob()}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-medium text-foreground hover:bg-primary/90 disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-on-accent hover:bg-primary-hover disabled:opacity-50 transition-colors"
                     >
-                      <Sparkles size={13} /> Run Tool
+                      <Sparkles size={13} /> {t("suite.runToolBtn")}
                     </button>
                   </div>
                 </div>
@@ -778,22 +805,22 @@ export default function CommerceWorkbench() {
             {subTab === "video" && (
               <div className="space-y-5">
                 <div className="rounded-xl border border-glass-border bg-surface/80 p-5 space-y-4">
-                  <h2 className="text-sm font-semibold text-foreground">Product Image-to-Video (5–10s)</h2>
+                  <h2 className="text-sm font-semibold text-foreground">{t("video.heading")}</h2>
                   <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
                     <select value={videoProvider} onChange={(e) => setVideoProvider(e.target.value as ProviderId)} className="glass-input text-xs">
-                      <option value="local_ffmpeg">Local FFmpeg Motion (Free)</option>
-                      <option value="newbi">api.new.bi (Seedance / MiniMax — quota)</option>
-                      <option value="comfyui">ComfyUI (Local Wan/LTX)</option>
+                      <option value="local_ffmpeg">{t("video.localFfmpegOption")}</option>
+                      <option value="newbi">{t("video.newbiOption")}</option>
+                      <option value="comfyui">{t("video.comfyOption")}</option>
                     </select>
                     <select value={videoAspect} onChange={(e) => setVideoAspect(e.target.value)} className="glass-input text-xs">
-                      <option value="16:9">16:9 (Amazon / Shopify)</option>
-                      <option value="9:16">9:16 (TikTok Shop / Reels)</option>
-                      <option value="1:1">1:1 (Square Feed)</option>
+                      <option value="16:9">{t("video.aspect16x9")}</option>
+                      <option value="9:16">{t("video.aspect9x16")}</option>
+                      <option value="1:1">{t("video.aspect1x1")}</option>
                     </select>
                     <select value={videoDuration} onChange={(e) => setVideoDuration(Number(e.target.value))} className="glass-input text-xs">
-                      <option value={5}>5 seconds</option>
-                      <option value={8}>8 seconds</option>
-                      <option value={10}>10 seconds</option>
+                      <option value={5}>{t("video.durationSec", { sec: 5 })}</option>
+                      <option value={8}>{t("video.durationSec", { sec: 8 })}</option>
+                      <option value={10}>{t("video.durationSec", { sec: 10 })}</option>
                     </select>
                     <select value={videoModel} onChange={(e) => setVideoModel(e.target.value)} className="glass-input text-xs font-mono">
                       {(presets?.recommended_models.newbi_video || ["doubao-seedance-2-0-fast-260128"]).map((m) => (
@@ -805,7 +832,7 @@ export default function CommerceWorkbench() {
                     rows={2}
                     value={videoPrompt}
                     onChange={(e) => setVideoPrompt(e.target.value)}
-                    placeholder="Camera motion & mood prompt (e.g. Smooth orbital dolly shot around the product with soft studio highlights)"
+                    placeholder={t("video.promptPlaceholder")}
                     className="glass-input w-full text-xs"
                   />
                   <div className="flex justify-end">
@@ -813,9 +840,9 @@ export default function CommerceWorkbench() {
                       type="button"
                       disabled={!selectedSku}
                       onClick={() => void handleSubmitVideoJob()}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-medium text-foreground hover:bg-primary/90 disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-on-accent hover:bg-primary-hover disabled:opacity-50 transition-colors"
                     >
-                      <Film size={13} /> Generate Video Clip
+                      <Film size={13} /> {t("video.generateBtn")}
                     </button>
                   </div>
                 </div>
@@ -824,20 +851,20 @@ export default function CommerceWorkbench() {
                 <div className="rounded-xl border border-glass-border bg-surface/80 p-5 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
-                      <h2 className="text-sm font-semibold text-foreground">Multi-Shot Storyboard → FFmpeg MP4 Assembly (Free Local)</h2>
-                      <p className="text-xs text-text-secondary">Plan shots automatically, edit subtitles, and assemble real MP4 with xfade transitions + SRT.</p>
+                      <h2 className="text-sm font-semibold text-foreground">{t("video.storyboardHeading")}</h2>
+                      <p className="text-xs text-text-secondary">{t("video.storyboardDesc")}</p>
                     </div>
                     <div className="flex items-center gap-2">
                       <select value={storyboardStyle} onChange={(e) => setStoryboardStyle(e.target.value)} className="glass-input text-xs py-1.5">
-                        <option value="lifestyle">Lifestyle</option>
-                        <option value="cinematic">Cinematic</option>
-                        <option value="minimal">Minimal</option>
-                        <option value="luxury">Luxury</option>
+                        <option value="lifestyle">{t("video.styleLifestyle")}</option>
+                        <option value="cinematic">{t("video.styleCinematic")}</option>
+                        <option value="minimal">{t("video.styleMinimal")}</option>
+                        <option value="luxury">{t("video.styleLuxury")}</option>
                       </select>
                       <select value={storyboardShotCount} onChange={(e) => setStoryboardShotCount(Number(e.target.value))} className="glass-input text-xs py-1.5">
-                        <option value={3}>3 shots</option>
-                        <option value={4}>4 shots</option>
-                        <option value={6}>6 shots</option>
+                        <option value={3}>{t("video.shotCount", { count: 3 })}</option>
+                        <option value={4}>{t("video.shotCount", { count: 4 })}</option>
+                        <option value={6}>{t("video.shotCount", { count: 6 })}</option>
                       </select>
                       <button
                         type="button"
@@ -845,7 +872,7 @@ export default function CommerceWorkbench() {
                         onClick={() => void handlePlanStoryboard()}
                         className="rounded-lg border border-border bg-elevated px-3 py-1.5 text-xs font-medium text-foreground hover:bg-hover-bg"
                       >
-                        Plan Shots
+                        {t("video.planBtn")}
                       </button>
                     </div>
                   </div>
@@ -865,7 +892,7 @@ export default function CommerceWorkbench() {
                               setStoryboardShots(next);
                             }}
                             className="glass-input text-xs md:col-span-5"
-                            placeholder="Subtitle caption"
+                            placeholder={t("video.subtitlePlaceholder")}
                           />
                           <select
                             value={shot.source_asset_id || ""}
@@ -898,14 +925,14 @@ export default function CommerceWorkbench() {
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
                         <label className="inline-flex items-center gap-2 text-xs text-text-secondary">
                           <input type="checkbox" checked={burnSubtitles} onChange={(e) => setBurnSubtitles(e.target.checked)} />
-                          Burn English subtitles into MP4
+                          {t("video.burnSubtitles")}
                         </label>
                         <button
                           type="button"
                           onClick={() => void handleRenderStoryboard()}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-medium text-foreground hover:bg-primary/90"
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-on-accent hover:bg-primary-hover transition-colors"
                         >
-                          <Film size={13} /> Assemble Storyboard MP4 (Free)
+                          <Film size={13} /> {t("video.assembleBtn")}
                         </button>
                       </div>
                     </div>
@@ -921,7 +948,7 @@ export default function CommerceWorkbench() {
                 onBranchFromAsset={(assetId) => {
                   setParentAssetId(assetId);
                   setSubTab("image");
-                  toast.success(`Selected ${assetId} as branch parent.`);
+                  toast.success(tt("branchSelected", { id: assetId }));
                 }}
               />
             )}
@@ -943,11 +970,11 @@ export default function CommerceWorkbench() {
               {/* Jobs */}
               <div className="rounded-xl border border-glass-border bg-surface/80 p-4 space-y-3">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-semibold text-foreground">Task Queue</h3>
-                  <span className="font-mono text-[0.6875rem] text-text-muted">{jobs.length} jobs</span>
+                  <h3 className="text-sm font-semibold text-foreground">{t("sidebar.taskQueue")}</h3>
+                  <span className="font-mono text-[0.6875rem] text-text-muted">{t("sidebar.jobsCount", { count: jobs.length })}</span>
                 </div>
                 {jobs.length === 0 ? (
-                  <p className="text-xs text-text-muted">No tasks yet for this SKU.</p>
+                  <p className="text-xs text-text-muted">{t("sidebar.noJobs")}</p>
                 ) : (
                   <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
                     {jobs.map((job) => (
@@ -973,11 +1000,11 @@ export default function CommerceWorkbench() {
               {/* Assets */}
               <div className="rounded-xl border border-glass-border bg-surface/80 p-4 space-y-3">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-semibold text-foreground">SKU Assets</h3>
-                  <span className="font-mono text-[0.6875rem] text-text-muted">{assets.length} files</span>
+                  <h3 className="text-sm font-semibold text-foreground">{t("sidebar.skuAssets")}</h3>
+                  <span className="font-mono text-[0.6875rem] text-text-muted">{t("sidebar.filesCount", { count: assets.length })}</span>
                 </div>
                 {assets.length === 0 ? (
-                  <p className="text-xs text-text-muted">Upload a product photo to start.</p>
+                  <p className="text-xs text-text-muted">{t("sidebar.noAssets")}</p>
                 ) : (
                   <div className="grid grid-cols-2 gap-2.5 max-h-[460px] overflow-y-auto pr-1">
                     {assets.map((asset) => {
