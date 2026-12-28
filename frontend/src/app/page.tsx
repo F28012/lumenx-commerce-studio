@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useId } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, useId } from "react";
 import { motion } from "framer-motion";
 import {
   Plus, RefreshCw, Library, FileUp, X, ChevronDown, FileText,
@@ -740,10 +740,15 @@ export default function Home() {
     return () => document.removeEventListener("click", handleClick);
   }, [showCreateDropdown]);
 
-  // 监听 hash 变化
-  useEffect(() => {
+  // 监听 hash 变化（useLayoutEffect 确保首帧绘制前同步匹配 #/commerce 等路由，避免闪现工作区）
+  useLayoutEffect(() => {
     const handleHashChange = () => {
-      const hash = window.location.hash;
+      const rawHash = window.location.hash || "";
+      const withoutQuery = rawHash.split("?")[0];
+      const trimmed = withoutQuery.replace(/\/+$/, "");
+      const hash = trimmed.startsWith("#") && !trimmed.startsWith("#/") && trimmed.length > 1
+        ? `#/${trimmed.slice(1)}`
+        : trimmed;
       if (hash === '#/atelier') {
         setCurrentView('atelier');
         setActiveTab('atelier');
@@ -850,7 +855,11 @@ export default function Home() {
 
     handleHashChange();
     window.addEventListener('hashchange', handleHashChange);
-    return () => window.removeEventListener('hashchange', handleHashChange);
+    window.addEventListener('popstate', handleHashChange);
+    return () => {
+      window.removeEventListener('hashchange', handleHashChange);
+      window.removeEventListener('popstate', handleHashChange);
+    };
   }, []);
 
   if (currentView === 'atelier') {

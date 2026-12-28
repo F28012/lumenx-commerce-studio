@@ -143,6 +143,18 @@ def get_slot_spec(marketplace: str, slot_id: str) -> Dict[str, Any]:
     return preset["slots"][0]
 
 
+def _prompt_explicitly_requests_text(text: str) -> bool:
+    """Return True only when the user explicitly asks to render visible text in the image."""
+    lower = (text or "").lower()
+    # Ignore explicit negations such as "no text", "without text", "zero text".
+    for phrase in ("no text", "without text", "zero text", "no words", "no labels", "no caption", "no typography"):
+        lower = lower.replace(phrase, "")
+    return any(
+        kw in lower
+        for kw in ("with text", "add text", "headline", "caption:", "banner text", "printed text", "typography", "slogan text", "text reads")
+    )
+
+
 def build_image_prompt(
     sku: ProductSKU,
     *,
@@ -152,28 +164,48 @@ def build_image_prompt(
     user_prompt: str = "",
     angle: str = "",
 ) -> str:
-    """Compose a concise English-first commercial photography prompt grounded in the SKU."""
+    """Compose a concise visual-only commercial photography prompt grounded in the SKU.
+
+    Modern T2I models (such as Z-Image Turbo / Qwen-3-4B) readily render quoted
+    product titles, brand names, and feature slogans directly onto the image as
+    (often misspelled) graphic overlays. Avoid injecting raw marketing copy into
+    the prompt unless the user explicitly asks for in-image text.
+    """
     preset = MARKETPLACE_PRESETS.get(marketplace) or MARKETPLACE_PRESETS[Marketplace.AMAZON_US.value]
     slot = get_slot_spec(marketplace, slot_id)
-    features = ", ".join(sku.key_features[:5])
-    parts = [
-        f"Commercial {preset['name']} product photography for \"{sku.title}\"",
-    ]
-    if sku.brand:
-        parts.append(f"by {sku.brand}")
-    if sku.category and sku.category != "general":
-        parts.append(f"({sku.category})")
-    sentence = " ".join(parts) + "."
-    details = [sentence]
-    if features:
-        details.append(f"Key product highlights: {features}.")
+    cleaned_user = user_prompt.strip()
+    wants_text = _prompt_explicitly_requests_text(cleaned_user)
+
+    details: List[str] = []
+    if cleaned_user:
+        # User supplied an explicit visual scene prompt — keep it primary and
+        # do not leak quoted SKU title/brand/feature strings that trigger text overlays.
+        details.append(cleaned_user)
+        details.append(f"Commercial {preset['name']} studio photography.")
+    else:
+        subject = sku.title.replace('"', "").replace("'", "").strip()
+        if sku.category and sku.category != "general":
+            details.append(
+                f"Commercial {preset['name']} product photograph of a {subject} ({sku.category})."
+            )
+        else:
+            details.append(
+                f"Commercial {preset['name']} product photograph of a {subject}."
+            )
+
     if angle:
         details.append(f"Shot direction: {angle}.")
     if slot["id"] == "main_white_bg":
-        details.append("Pure white #FFFFFF seamless background, centered product filling ~85% of frame, no text, no badges, no watermarks.")
-    if user_prompt.strip():
-        details.append(user_prompt.strip())
-    details.append(f"Target market locale: {locale}. Photorealistic, color-accurate, crisp commercial studio lighting, preserve original product identity.")
+        details.append(
+            "Pure white #FFFFFF seamless background, centered product filling ~85% of frame, soft natural contact shadow."
+        )
+    if wants_text:
+        details.append(f"Target market locale: {locale}.")
+    else:
+        details.append(
+            "Pure photographic scene with blank uncluttered background, zero overlaid text, no words, no letters, no typography, no labels, no callout text, no badges, no watermarks."
+        )
+    details.append("Photorealistic, color-accurate, crisp commercial lighting, preserve original product shape and appearance.")
     return " ".join(details)
 
 
