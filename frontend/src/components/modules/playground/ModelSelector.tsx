@@ -118,6 +118,11 @@ export default function ModelSelector() {
                   <span className="flex-1 text-[0.8125rem] font-medium truncate">
                     {m.displayName}
                   </span>
+                  {m.badges.includes('LOCAL') && (
+                    <span className="text-[0.5rem] font-mono text-status-completed-fg bg-status-completed-bg border border-status-completed-border px-1.5 py-0.5 rounded uppercase tracking-wider shrink-0">
+                      {t('model.localBadge')}
+                    </span>
+                  )}
                   {m.recommended && (
                     <span className="text-[0.5rem] font-mono text-primary bg-primary/10 px-1.5 py-0.5 rounded uppercase tracking-wider shrink-0">
                       {t('model.recommended')}

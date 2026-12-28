@@ -1845,6 +1845,29 @@
     "videoLoadFailedRetry": "Video failed to load — click to retry"
   },
   "playground": {
+    "localModels": {
+      "title": "Local Models (ComfyUI)",
+      "online": "Online · {count}",
+      "offline": "Offline",
+      "refresh": "Refresh local models",
+      "checking": "Scanning local ComfyUI models...",
+      "loadError": "Failed to load local models",
+      "offlineHint": "Cannot reach ComfyUI ({url}). Launch ComfyUI Desktop to inspect local weights.",
+      "empty": "No local model files found.",
+      "useInPlaygroundHint": "Pick local models from the Model dropdown above, or quick-switch:",
+      "useImage": "Use Z-Image Turbo",
+      "useVideo": "Use Wan 2.2",
+      "runInCommerceHint": "Run local generation directly in Commerce Workbench",
+      "openCommerce": "Commerce",
+      "folders": {
+        "diffusion_models": "Diffusion Models",
+        "loras": "LoRAs",
+        "text_encoders": "Text Encoders",
+        "vae": "VAE",
+        "checkpoints": "Checkpoints",
+        "upscale_models": "Upscalers"
+      }
+    },
     "header": {
       "title": "Playground",
       "resultsCount": "{count} results",
@@ -1953,7 +1976,8 @@
     "model": {
       "selectPlaceholder": "Select model",
       "noModels": "No models available for this mode",
-      "recommended": "Recommended"
+      "recommended": "Recommended",
+      "localBadge": "LOCAL"
     },
     "template": {
       "title": "Prompt templates",
@@ -2030,6 +2054,12 @@
       "seedPlaceholder": "Random",
       "promptExtend": "Prompt extend",
       "watermark": "Watermark",
+      "localStrength": "I2I strength",
+      "localStrengthOptions": {
+        "faithful": "Faithful",
+        "balanced": "Balanced",
+        "creative": "Creative"
+      },
       "inactiveDraftHint": "Some saved settings are kept here but will not affect the next generation with this model.",
       "durationKeepSource": "Keep source duration",
       "audioSetting": "Audio",
@@ -3495,6 +3525,12 @@
     },
     "video": {
       "heading": "Product Image-to-Video (5–10s)",
+      "refLabel": "Start Reference Image (First Frame)",
+      "refEmpty": "Auto (uses SKU primary image)",
+      "uploadRefBtn": "Upload Reference",
+      "uploadingRef": "Uploading...",
+      "clearRef": "Clear",
+      "uploadShotTitle": "Upload image for this shot",
       "localFfmpegOption": "Local FFmpeg Motion (Free)",
       "newbiOption": "api.new.bi (Seedance / MiniMax — quota)",
       "comfyOption": "ComfyUI (Local Wan 2.2 14B)",
@@ -3578,6 +3614,7 @@
       "skuDeleted": "SKU deleted.",
       "deleteFailed": "Delete failed",
       "uploaded": "Uploaded product image.",
+      "refUploaded": "Reference image uploaded and selected.",
       "uploadFailed": "Upload failed",
       "whiteBgDone": "Generated Amazon-compliant 2000×2000 pure-white main image locally (free).",
       "whiteBgFailed": "White-BG formatting failed",

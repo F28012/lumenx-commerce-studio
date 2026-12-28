@@ -10,6 +10,7 @@ import ModelSelector from './ModelSelector';
 import MediaInput from './MediaInput';
 import PromptInput from './PromptInput';
 import ParameterBar from './ParameterBar';
+import LocalModelsSection from './LocalModelsSection';
 import { buildWan27ImageRequestParameters, correctWan27ImageDraft, correctQwen20ImageDraft, effectivePlaygroundMode, imageDraftValueText, isWan27TextToImage, isQwen20TextToImage, readPlaygroundParameters, wan27ImageDraftIssues, qwen20ImageDraftIssues } from './playgroundImageContract';
 
 import ResultGallery from './ResultGallery';
@@ -667,6 +668,9 @@ export default function PlaygroundPage() {
             </div>
             <ParameterBar />
           </section>
+
+          {/* Local ComfyUI Models */}
+          <LocalModelsSection />
 
           {/* Spacer to push generate button to bottom */}
           <div className="flex-1" />

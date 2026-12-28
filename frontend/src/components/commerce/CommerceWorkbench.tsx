@@ -140,13 +140,23 @@ export default function CommerceWorkbench() {
   const [storyboardShotCount, setStoryboardShotCount] = useState(4);
   const [storyboardShots, setStoryboardShots] = useState<StoryboardShot[]>([]);
   const [burnSubtitles, setBurnSubtitles] = useState(true);
+  const [uploadingVideoRef, setUploadingVideoRef] = useState(false);
+  const [uploadingShotIdx, setUploadingShotIdx] = useState<number | null>(null);
+  const [shotUploadBusyIdx, setShotUploadBusyIdx] = useState<number | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const videoRefInputRef = useRef<HTMLInputElement>(null);
+  const shotRefInputRef = useRef<HTMLInputElement>(null);
 
   const selectedSku = useMemo(() => skus.find((s) => s.id === selectedSkuId) || null, [skus, selectedSkuId]);
   const currentMarketplace = useMemo(
     () => presets?.marketplaces.find((m) => m.id === (selectedSku?.marketplace || newSkuMarketplace)) || null,
     [presets, selectedSku, newSkuMarketplace]
+  );
+  const imageAssets = useMemo(() => assets.filter((a) => a.mime_type.startsWith("image/")), [assets]);
+  const activeParentAsset = useMemo(
+    () => imageAssets.find((a) => a.id === parentAssetId) || imageAssets.find((a) => a.id === selectedSku?.primary_asset_id) || null,
+    [imageAssets, parentAssetId, selectedSku]
   );
 
   const loadSkuDetail = useCallback(async (skuId: string) => {
@@ -265,17 +275,31 @@ export default function CommerceWorkbench() {
     }
   };
 
-  const handleUpload = async (file: File | null) => {
+  const handleUpload = async (file: File | null, target: "sku" | "video" | number = "sku") => {
     if (!file || !selectedSkuId) return;
+    if (target === "video") setUploadingVideoRef(true);
+    if (typeof target === "number") setShotUploadBusyIdx(target);
     try {
       const asset = await commerceApi.uploadProductImage(selectedSkuId, file);
-      setParentAssetId(asset.id);
+      if (typeof target === "number") {
+        setStoryboardShots((prev) =>
+          prev.map((shot, idx) => (idx === target ? { ...shot, source_asset_id: asset.id } : shot))
+        );
+      } else {
+        setParentAssetId(asset.id);
+      }
       const listRes = await commerceApi.listSkus();
       setSkus(listRes.items);
       await loadSkuDetail(selectedSkuId);
-      toast.success(tt("uploaded"));
+      toast.success(target === "sku" ? tt("uploaded") : tt("refUploaded"));
     } catch (err) {
       toast.error(err instanceof Error ? err.message : tt("uploadFailed"));
+    } finally {
+      if (target === "video") setUploadingVideoRef(false);
+      if (typeof target === "number") {
+        setUploadingShotIdx(null);
+        setShotUploadBusyIdx(null);
+      }
     }
   };
 
@@ -1051,6 +1075,74 @@ export default function CommerceWorkbench() {
               <div className="space-y-5">
                 <div className="rounded-xl border border-glass-border bg-surface/80 p-5 space-y-4">
                   <h2 className="text-sm font-semibold text-foreground">{t("video.heading")}</h2>
+                  {/* Start-frame / reference image selector & uploader */}
+                  <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-elevated p-3">
+                    <div className="w-16 h-16 rounded-lg overflow-hidden bg-surface-inset border border-border flex-shrink-0 grid place-items-center">
+                      {activeParentAsset ? (
+                        <img
+                          src={resolveCommerceMediaUrl(activeParentAsset.file_url)}
+                          alt={activeParentAsset.title || activeParentAsset.kind}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <ImageIcon size={20} className="text-text-muted" />
+                      )}
+                    </div>
+                    <div className="flex-1 min-w-[180px] space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-foreground">{t("video.refLabel")}</span>
+                        {activeParentAsset?.width && activeParentAsset?.height && (
+                          <span className="font-mono text-[0.6875rem] text-text-muted">
+                            {activeParentAsset.width}×{activeParentAsset.height}
+                          </span>
+                        )}
+                      </div>
+                      <select
+                        value={parentAssetId || ""}
+                        onChange={(e) => setParentAssetId(e.target.value || null)}
+                        disabled={!selectedSku}
+                        className="glass-input w-full text-xs py-1.5"
+                      >
+                        <option value="">{t("video.refEmpty")}</option>
+                        {imageAssets.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.title || a.kind} ({a.width && a.height ? `${a.width}×${a.height}` : a.provider})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        ref={videoRefInputRef}
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0] || null;
+                          e.target.value = "";
+                          void handleUpload(file, "video");
+                        }}
+                      />
+                      <button
+                        type="button"
+                        disabled={!selectedSku || uploadingVideoRef}
+                        onClick={() => videoRefInputRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-2 text-xs font-medium text-foreground hover:bg-hover-bg disabled:opacity-50 transition-colors"
+                      >
+                        {uploadingVideoRef ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />}
+                        {uploadingVideoRef ? t("video.uploadingRef") : t("video.uploadRefBtn")}
+                      </button>
+                      {parentAssetId && (
+                        <button
+                          type="button"
+                          onClick={() => setParentAssetId(null)}
+                          className="rounded-lg border border-border bg-surface px-2.5 py-2 text-xs text-text-secondary hover:text-foreground hover:bg-hover-bg transition-colors"
+                        >
+                          {t("video.clearRef")}
+                        </button>
+                      )}
+                    </div>
+                  </div>
                   <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
                     <select value={videoProvider} onChange={(e) => setVideoProvider(e.target.value as ProviderId)} className="glass-input text-xs">
                       <option value="local_ffmpeg">{t("video.localFfmpegOption")}</option>
@@ -1137,6 +1229,19 @@ export default function CommerceWorkbench() {
                     </div>
                   </div>
 
+                  <input
+                    ref={shotRefInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0] || null;
+                      e.target.value = "";
+                      if (uploadingShotIdx !== null) {
+                        void handleUpload(file, uploadingShotIdx);
+                      }
+                    }}
+                  />
                   {storyboardShots.length > 0 && (
                     <div className="space-y-2.5">
                       {storyboardShots.map((shot, idx) => (
@@ -1151,22 +1256,37 @@ export default function CommerceWorkbench() {
                               next[idx] = { ...shot, subtitle_text: e.target.value };
                               setStoryboardShots(next);
                             }}
-                            className="glass-input text-xs md:col-span-5"
+                            className="glass-input text-xs md:col-span-4"
                             placeholder={t("video.subtitlePlaceholder")}
                           />
-                          <select
-                            value={shot.source_asset_id || ""}
-                            onChange={(e) => {
-                              const next = [...storyboardShots];
-                              next[idx] = { ...shot, source_asset_id: e.target.value || null };
-                              setStoryboardShots(next);
-                            }}
-                            className="glass-input text-xs md:col-span-3"
-                          >
-                            {assets.map((a) => (
-                              <option key={a.id} value={a.id}>{a.title || a.kind}</option>
-                            ))}
-                          </select>
+                          <div className="flex items-center gap-1.5 md:col-span-4">
+                            <select
+                              value={shot.source_asset_id || ""}
+                              onChange={(e) => {
+                                const next = [...storyboardShots];
+                                next[idx] = { ...shot, source_asset_id: e.target.value || null };
+                                setStoryboardShots(next);
+                              }}
+                              className="glass-input text-xs flex-1 min-w-0"
+                            >
+                              {assets.map((a) => (
+                                <option key={a.id} value={a.id}>{a.title || a.kind}</option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              disabled={!selectedSku || shotUploadBusyIdx === idx}
+                              title={t("video.uploadShotTitle")}
+                              aria-label={t("video.uploadShotTitle")}
+                              onClick={() => {
+                                setUploadingShotIdx(idx);
+                                shotRefInputRef.current?.click();
+                              }}
+                              className="inline-flex items-center justify-center rounded-md border border-border bg-surface p-2 text-text-secondary hover:text-foreground hover:bg-hover-bg disabled:opacity-50 flex-shrink-0 transition-colors"
+                            >
+                              {shotUploadBusyIdx === idx ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />}
+                            </button>
+                          </div>
                           <input
                             type="number"
                             min={1}

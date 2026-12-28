@@ -1845,6 +1845,29 @@
     "videoLoadFailedRetry": "视频加载失败，点击重试"
   },
   "playground": {
+    "localModels": {
+      "title": "本地模型 (ComfyUI)",
+      "online": "在线 · {count}",
+      "offline": "离线",
+      "refresh": "刷新本地模型",
+      "checking": "正在探测本地 ComfyUI 模型...",
+      "loadError": "读取本地模型列表失败",
+      "offlineHint": "未连接到 ComfyUI（{url}），启动 ComfyUI Desktop 后可查看本地模型。",
+      "empty": "未检测到本地模型文件。",
+      "useInPlaygroundHint": "可在上方「模型」下拉直接选择本地模型，或点快捷切换：",
+      "useImage": "使用 Z-Image Turbo",
+      "useVideo": "使用 Wan 2.2",
+      "runInCommerceHint": "本地生图/生视频可在电商工作台直接调用",
+      "openCommerce": "电商工作台",
+      "folders": {
+        "diffusion_models": "扩散主模型",
+        "loras": "LoRA",
+        "text_encoders": "文本编码器",
+        "vae": "VAE",
+        "checkpoints": "Checkpoints",
+        "upscale_models": "超分模型"
+      }
+    },
     "header": {
       "title": "创作台",
       "resultsCount": "{count} 结果",
@@ -1953,7 +1976,8 @@
     "model": {
       "selectPlaceholder": "选择模型",
       "noModels": "当前模式无可用模型",
-      "recommended": "推荐"
+      "recommended": "推荐",
+      "localBadge": "本地"
     },
     "template": {
       "title": "Prompt 模板",
@@ -2030,6 +2054,12 @@
       "seedPlaceholder": "随机",
       "promptExtend": "提示词扩展",
       "watermark": "水印",
+      "localStrength": "图生图强度",
+      "localStrengthOptions": {
+        "faithful": "保真优先",
+        "balanced": "平衡推荐",
+        "creative": "创意换景"
+      },
       "inactiveDraftHint": "部分已保存设置会继续保留，但不会影响当前模型的下一次生成。",
       "durationKeepSource": "保留原时长",
       "audioSetting": "音频",
@@ -3495,6 +3525,12 @@
     },
     "video": {
       "heading": "商品图生视频（5–10 秒）",
+      "refLabel": "起始参考图（首帧）",
+      "refEmpty": "未指定（将自动使用商品主图）",
+      "uploadRefBtn": "上传参考图",
+      "uploadingRef": "上传中...",
+      "clearRef": "清除",
+      "uploadShotTitle": "为该镜头上传图片",
       "localFfmpegOption": "本地 FFmpeg 动态预览（免费）",
       "newbiOption": "api.new.bi（Seedance / MiniMax — 消耗额度）",
       "comfyOption": "ComfyUI（本地 Wan 2.2 14B）",
@@ -3578,6 +3614,7 @@
       "skuDeleted": "商品已删除。",
       "deleteFailed": "删除失败",
       "uploaded": "商品原图上传成功。",
+      "refUploaded": "参考图已上传并设为当前首帧/镜头素材。",
       "uploadFailed": "上传失败",
       "whiteBgDone": "已在本地免费生成亚马逊合规 2000×2000 纯白底主图。",
       "whiteBgFailed": "白底图处理失败",

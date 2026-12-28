@@ -11,6 +11,7 @@ import {
   supportsPlaygroundParameter,
 } from './playgroundParameterContract';
 import { isWan27TextToImage, isQwen20TextToImage, imageDraftValueText } from './playgroundImageContract';
+import { isLocalPlaygroundImageModel } from './localPlaygroundModels';
 import { ChevronDown, Check } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
@@ -407,6 +408,33 @@ export default function ParameterBar() {
             <div className={!hasQuality && !hasSize ? 'col-span-2' : hasSize && !hasQuality ? '' : ''}>
               {batchPills}
             </div>
+
+            {isLocalPlaygroundImageModel(modelId) && (mode === 'i2i' || inputMedia.length > 0) && (
+              <div className="col-span-2 flex flex-col gap-[6px]">
+                <span className="font-mono text-[0.625rem] uppercase tracking-[0.08em] text-text-muted">
+                  {t('parameters.localStrength')}
+                </span>
+                <div className="grid grid-cols-3 gap-[2px] p-[3px] bg-surface-inset rounded-full atelier-pill-tabs">
+                  {(['faithful', 'balanced', 'creative'] as const).map((tier) => {
+                    const active = (parameters.strength_preset ?? 'balanced') === tier;
+                    return (
+                      <button
+                        key={tier}
+                        type="button"
+                        onClick={() => updateParam('strength_preset', tier)}
+                        className={`rounded-full px-2 py-1.5 text-[0.6875rem] font-medium text-center cursor-pointer transition-all ${
+                          active
+                            ? 'bg-primary text-on-accent'
+                            : 'text-text-muted hover:text-foreground hover:bg-hover-bg'
+                        }`}
+                      >
+                        {t(`parameters.localStrengthOptions.${tier}`)}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </>
         )}
 

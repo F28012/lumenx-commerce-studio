@@ -1889,9 +1889,22 @@ export interface PlaygroundTemplateResponse {
   updated_at: string;
 }
 
+export interface PlaygroundLocalModelsResponse {
+  reachable: boolean;
+  base_url: string;
+  devices: { name?: string; type?: string; vram_total_mb?: number | null; vram_free_mb?: number | null }[];
+  models: Record<string, string[]>;
+  total_count: number;
+  runnable?: string[];
+  error: string | null;
+}
+
 export const playgroundApi = {
   getCapabilities: () =>
     axios.get<unknown>(API_URL + "/playground/capabilities").then(r => parsePlaygroundCapabilities(r.data)),
+
+  getLocalModels: () =>
+    axios.get<PlaygroundLocalModelsResponse>(API_URL + "/playground/local-models").then(r => r.data),
 
   generate: (data: PlaygroundGenerateRequest) =>
     axios.post<PlaygroundRequestReceiptResponse>(API_URL + "/playground/generate", data).then(r => r.data),

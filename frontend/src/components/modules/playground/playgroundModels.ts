@@ -1,6 +1,7 @@
 import rawCatalog from '@/generated/modelCatalog.json';
 import type { PlaygroundMode } from './usePlaygroundStore';
 import { allowsPlaygroundWorkspaceGateway, resolvePlaygroundCatalogModelId } from './playgroundModelAliases';
+import { getLocalModelsForMode, getLocalPlaygroundModelOption } from './localPlaygroundModels';
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -305,7 +306,7 @@ function toOption(model: CatalogModel): PlaygroundModelOption {
  * Playground — e.g. HappyHorse T2V, Wan 2.7 VideoEdit).
  */
 export function getModelsForMode(mode: PlaygroundMode): PlaygroundModelOption[] {
-  return allModels
+  const cloudModels = allModels
     .filter(([modelId, model]) => {
       if (model.status === 'deprecated' || model.status === 'planned') return false;
       if (getDashscopeGateway(modelId, model) === 'dashscope_workspace' && !allowsPlaygroundWorkspaceGateway(modelId)) return false;
@@ -332,12 +333,15 @@ export function getModelsForMode(mode: PlaygroundMode): PlaygroundModelOption[] 
       return a.display_name.localeCompare(b.display_name);
     })
     .map(([, model]) => toOption(model));
+  return [...cloudModels, ...getLocalModelsForMode(mode)];
 }
 
 /**
  * Return the normalized catalog option for a model ID, or null when unknown.
  */
 export function getModelOption(modelId: string): PlaygroundModelOption | null {
+  const local = getLocalPlaygroundModelOption(modelId);
+  if (local) return local;
   const model = catalog.models[resolvePlaygroundCatalogModelId(modelId)];
   if (!model) return null;
   return toOption(model);
@@ -359,6 +363,8 @@ export function getDefaultModelForMode(mode: PlaygroundMode): string {
 export function getModelDisplayInfo(
   modelId: string,
 ): { displayName: string; family: string } | null {
+  const local = getLocalPlaygroundModelOption(modelId);
+  if (local) return { displayName: local.displayName, family: local.family };
   const model = catalog.models[resolvePlaygroundCatalogModelId(modelId)];
   if (!model) return null;
   return { displayName: model.display_name, family: model.family };
@@ -370,6 +376,8 @@ export function getModelDisplayInfo(
 export function getModelParams(
   modelId: string,
 ): PlaygroundModelOption['params'] | null {
+  const local = getLocalPlaygroundModelOption(modelId);
+  if (local) return local.params;
   const model = catalog.models[resolvePlaygroundCatalogModelId(modelId)];
   if (!model) return null;
   return normalizeParams(model.params);
@@ -383,6 +391,8 @@ export function getModelDuration(
   modelId: string,
   resolution?: string,
 ): PlaygroundModelOption['duration'] {
+  const local = getLocalPlaygroundModelOption(modelId);
+  if (local) return local.duration;
   const model = catalog.models[resolvePlaygroundCatalogModelId(modelId)];
   if (!model) return null;
   const duration = normalizeDuration(model.duration);
