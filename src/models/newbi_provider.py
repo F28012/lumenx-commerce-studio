@@ -272,6 +272,15 @@ class NewBiProvider:
             "bytes": len(image_bytes),
         }
 
+    @staticmethod
+    def _aspect_to_video_size(aspect_ratio: str) -> str:
+        ratio = (aspect_ratio or "16:9").strip()
+        if ratio == "9:16":
+            return "720x1280"
+        if ratio == "1:1":
+            return "960x960"
+        return "1280x720"
+
     def create_video_task(
         self,
         *,
@@ -281,23 +290,41 @@ class NewBiProvider:
         aspect_ratio: str = "16:9",
         reference_image_path: Optional[Path] = None,
     ) -> Dict[str, Any]:
-        """Submit an async video generation job via the openai-video route (/v1/videos).
+        """Submit an async video generation job via New API's OpenAI-compatible /v1/videos route.
+
+        Uses ``multipart/form-data`` with ``seconds``, ``size``, and an uploaded
+        ``input_reference`` file per the New API specification so image-to-video
+        properly conditions on the reference product image.
 
         NOTE: This call may consume api.new.bi quota. Only invoke upon explicit user action.
         """
-        body: Dict[str, Any] = {
+        form_data: Dict[str, str] = {
             "model": model,
             "prompt": prompt,
-            "duration": int(duration_sec),
-            "aspect_ratio": aspect_ratio,
+            "seconds": str(int(duration_sec)),
+            "size": self._aspect_to_video_size(aspect_ratio),
         }
         if reference_image_path is not None and Path(reference_image_path).is_file():
             ref_path = Path(reference_image_path)
             mime_type = mimetypes.guess_type(ref_path.name)[0] or "image/png"
-            b64 = base64.b64encode(ref_path.read_bytes()).decode("ascii")
-            body["input_reference"] = f"data:{mime_type};base64,{b64}"
+            with ref_path.open("rb") as fh:
+                response = self._request(
+                    "POST",
+                    "/v1/videos",
+                    timeout=60.0,
+                    json_body=False,
+                    data=form_data,
+                    files={"input_reference": (ref_path.name, fh, mime_type)},
+                )
+        else:
+            response = self._request(
+                "POST",
+                "/v1/videos",
+                timeout=60.0,
+                json_body=False,
+                data=form_data,
+            )
 
-        response = self._request("POST", "/v1/videos", timeout=60.0, json=body)
         payload = response.json()
         if not isinstance(payload, dict):
             raise NewBiProviderError("Video submit response was not a JSON object.", code="invalid_video_response")
@@ -320,12 +347,15 @@ class NewBiProvider:
         if not isinstance(payload, dict):
             raise NewBiProviderError("Video status response was not a JSON object.", code="invalid_video_response")
         status = self._normalize_video_status(payload.get("status"))
+        output_obj = payload.get("output") if isinstance(payload.get("output"), dict) else {}
+        metadata_obj = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
         video_url = (
             payload.get("video_url")
             or payload.get("url")
-            or (payload.get("output") or {}).get("video_url")
-            if isinstance(payload.get("output"), dict)
-            else payload.get("video_url") or payload.get("url")
+            or output_obj.get("video_url")
+            or output_obj.get("url")
+            or metadata_obj.get("video_url")
+            or metadata_obj.get("url")
         )
         error_msg = payload.get("error")
         if isinstance(error_msg, dict):

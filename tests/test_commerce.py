@@ -62,10 +62,15 @@ def test_newbi_provider_mocked_contracts(tmp_path: Path):
         if request.method == "POST" and request.url.path == "/v1/images/edits":
             return httpx.Response(200, json={"data": [{"b64_json": b64_png}]})
         if request.method == "POST" and request.url.path == "/v1/videos":
+            ctype = request.headers.get("content-type", "")
+            assert "multipart/form-data" in ctype, f"Expected multipart/form-data, got {ctype}"
+            assert b"input_reference" in request.content
             return httpx.Response(200, json={"id": "vid_task_1", "status": "queued"})
         if request.method == "GET" and request.url.path == "/v1/videos/vid_task_1":
-            return httpx.Response(200, json={"id": "vid_task_1", "status": "completed"})
+            return httpx.Response(200, json={"id": "vid_task_1", "status": "completed", "metadata": {"url": "https://cdn.example.com/vid.mp4"}})
         if request.method == "GET" and request.url.path == "/v1/videos/vid_task_1/content":
+            return httpx.Response(200, content=mp4_bytes)
+        if request.method == "GET" and str(request.url) == "https://cdn.example.com/vid.mp4":
             return httpx.Response(200, content=mp4_bytes)
         return httpx.Response(404, json={"error": {"message": f"Unhandled {request.method} {request.url}"}})
 
@@ -90,7 +95,8 @@ def test_newbi_provider_mocked_contracts(tmp_path: Path):
     assert submit["task_id"] == "vid_task_1"
     poll = provider.poll_video_task("vid_task_1")
     assert poll["status"] == "succeeded"
-    dl = provider.download_video(task_id="vid_task_1", output_path=tmp_path / "out.mp4")
+    assert poll["video_url"] == "https://cdn.example.com/vid.mp4"
+    dl = provider.download_video(task_id="vid_task_1", output_path=tmp_path / "out.mp4", video_url=poll["video_url"])
     assert dl["bytes"] == len(mp4_bytes)
 
 
