@@ -3507,7 +3507,8 @@
       "sourcePhotoTitle": "商品原图（{title}）",
       "sourcePhotoDesc": "上传真实 PNG/JPG/WEBP 商品图，即可在本地免费一键生成符合亚马逊规范的 2000×2000 纯白底主图。",
       "uploadBtn": "上传商品图",
-      "whiteBgBtn": "生成 2000×2000 白底图（免费）"
+      "whiteBgBtn": "生成 2000×2000 白底图（免费）",
+      "uploadedListLabel": "已上传原图（{count}）"
     },
     "aspect": {
       "label": "输出比例",
@@ -3591,6 +3592,7 @@
       "uploadRefBtn": "上传参考图",
       "uploadingRef": "上传中...",
       "clearRef": "清除",
+      "deleteRefBtn": "删除",
       "uploadShotTitle": "为该镜头上传图片",
       "localFfmpegOption": "本地 FFmpeg 动态预览（免费）",
       "newbiOption": "api.new.bi（Seedance / MiniMax — 消耗额度）",
@@ -3621,7 +3623,9 @@
       "noJobs": "当前商品暂无任务。",
       "skuAssets": "商品素材",
       "filesCount": "{count} 个文件",
-      "noAssets": "请先上传一张商品原图。"
+      "noAssets": "请先上传一张商品原图。",
+      "downloadAssetAria": "下载素材",
+      "deleteAssetAria": "删除素材"
     },
     "lineage": {
       "empty": "上传商品图并生成白底图、场景图、工具图或视频后，可在此查看完整血缘关系。",

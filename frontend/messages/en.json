@@ -3507,7 +3507,8 @@
       "sourcePhotoTitle": "Source Product Photo ({title})",
       "sourcePhotoDesc": "Upload a real PNG/JPG/WEBP photo, then generate a compliant 2000×2000 pure-white main image locally (free).",
       "uploadBtn": "Upload Photo",
-      "whiteBgBtn": "2000×2000 White BG (Free)"
+      "whiteBgBtn": "2000×2000 White BG (Free)",
+      "uploadedListLabel": "Uploaded source photos ({count})"
     },
     "aspect": {
       "label": "Aspect Ratio",
@@ -3591,6 +3592,7 @@
       "uploadRefBtn": "Upload Reference",
       "uploadingRef": "Uploading...",
       "clearRef": "Clear",
+      "deleteRefBtn": "Delete",
       "uploadShotTitle": "Upload image for this shot",
       "localFfmpegOption": "Local FFmpeg Motion (Free)",
       "newbiOption": "api.new.bi (Seedance / MiniMax — quota)",
@@ -3621,7 +3623,9 @@
       "noJobs": "No tasks yet for this SKU.",
       "skuAssets": "SKU Assets",
       "filesCount": "{count} files",
-      "noAssets": "Upload a product photo to start."
+      "noAssets": "Upload a product photo to start.",
+      "downloadAssetAria": "Download asset",
+      "deleteAssetAria": "Delete asset"
     },
     "lineage": {
       "empty": "Upload a product photo and generate white-bg, scene, tool, or video assets to inspect the full lineage graph.",

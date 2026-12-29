@@ -422,3 +422,48 @@ def test_commerce_api_end_to_end_local_pipeline(tmp_path: Path):
             assert any(n.endswith(".mp4") for n in names)
             manifest = json.loads(zf.read("manifest.json"))
             assert manifest["sku"]["id"] == sku_id
+
+
+def test_delete_uploaded_asset_cleans_primary_cover_and_lineage(tmp_path: Path):
+    data_dir = tmp_path / "data"
+    app = create_app(data_dir=data_dir, load_config=False)
+    with TestClient(app) as client:
+        sku = client.post(
+            "/commerce/skus",
+            json={"title": "Delete Test Mug", "marketplace": "amazon_us", "locale": "en-US"},
+        ).json()
+        sku_id = sku["id"]
+
+        up = client.post(
+            f"/commerce/skus/{sku_id}/upload",
+            files={"file": ("mug.png", _make_png_bytes((40, 120, 200), (200, 200)), "image/png")},
+        )
+        assert up.status_code == 200
+        source = up.json()
+        source_file = data_dir / "commerce" / source["file_rel_path"]
+        assert source_file.is_file()
+
+        white = client.post(f"/commerce/skus/{sku_id}/format-amazon-white-bg?parent_asset_id={source['id']}&size=600")
+        assert white.status_code == 200
+        derived = white.json()
+
+        # Delete the primary uploaded source asset
+        deleted = client.delete(f"/commerce/assets/{source['id']}")
+        assert deleted.status_code == 200
+        assert deleted.json()["deleted"] is True
+        assert not source_file.exists()
+
+        # SKU primary_asset_id is cleared, asset_count drops, and cover_url falls back to remaining image
+        skus = client.get("/commerce/skus").json()["items"]
+        sku_row = next(s for s in skus if s["id"] == sku_id)
+        assert sku_row["primary_asset_id"] is None
+        assert sku_row["asset_count"] == 1
+        assert sku_row["cover_url"] == derived["file_url"]
+
+        # Lineage no longer emits dangling edge from deleted parent
+        lineage = client.get(f"/commerce/skus/{sku_id}/lineage").json()
+        assert [n["id"] for n in lineage["nodes"]] == [derived["id"]]
+        assert lineage["edges"] == []
+
+        # Deleting a missing asset returns 404
+        assert client.delete(f"/commerce/assets/{source['id']}").status_code == 404

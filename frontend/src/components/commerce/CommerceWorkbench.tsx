@@ -143,6 +143,7 @@ export default function CommerceWorkbench() {
   const [uploadingVideoRef, setUploadingVideoRef] = useState(false);
   const [uploadingShotIdx, setUploadingShotIdx] = useState<number | null>(null);
   const [shotUploadBusyIdx, setShotUploadBusyIdx] = useState<number | null>(null);
+  const [deletingAssetId, setDeletingAssetId] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const videoRefInputRef = useRef<HTMLInputElement>(null);
@@ -154,6 +155,7 @@ export default function CommerceWorkbench() {
     [presets, selectedSku, newSkuMarketplace]
   );
   const imageAssets = useMemo(() => assets.filter((a) => a.mime_type.startsWith("image/")), [assets]);
+  const uploadedAssets = useMemo(() => imageAssets.filter((a) => a.provider === "upload"), [imageAssets]);
   const activeParentAsset = useMemo(
     () => imageAssets.find((a) => a.id === parentAssetId) || imageAssets.find((a) => a.id === selectedSku?.primary_asset_id) || null,
     [imageAssets, parentAssetId, selectedSku]
@@ -450,13 +452,21 @@ export default function CommerceWorkbench() {
   };
 
   const handleDeleteAsset = async (assetId: string) => {
-    if (!selectedSkuId) return;
+    if (!selectedSkuId || deletingAssetId === assetId) return;
+    setDeletingAssetId(assetId);
     try {
       await commerceApi.deleteAsset(assetId);
-      await loadSkuDetail(selectedSkuId);
+      setParentAssetId((prev) => (prev === assetId ? null : prev));
+      setStoryboardShots((prev) =>
+        prev.map((shot) => (shot.source_asset_id === assetId ? { ...shot, source_asset_id: null } : shot))
+      );
+      const [listRes] = await Promise.all([commerceApi.listSkus(), loadSkuDetail(selectedSkuId)]);
+      setSkus(listRes.items);
       toast.success(tt("assetDeleted"));
     } catch (err) {
       toast.error(err instanceof Error ? err.message : tt("deleteFailed"));
+    } finally {
+      setDeletingAssetId((prev) => (prev === assetId ? null : prev));
     }
   };
 
@@ -696,34 +706,88 @@ export default function CommerceWorkbench() {
 
                 {/* Upload & free compliance action */}
                 {selectedSku && (
-                  <div className="rounded-xl border border-glass-border bg-surface/80 p-5 flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <div className="text-sm font-semibold text-foreground">{t("skus.sourcePhotoTitle", { title: selectedSku.title })}</div>
-                      <div className="text-xs text-text-secondary">{t("skus.sourcePhotoDesc")}</div>
+                  <div className="rounded-xl border border-glass-border bg-surface/80 p-5 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <div className="text-sm font-semibold text-foreground">{t("skus.sourcePhotoTitle", { title: selectedSku.title })}</div>
+                        <div className="text-xs text-text-secondary">{t("skus.sourcePhotoDesc")}</div>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <input
+                          ref={fileInputRef}
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0] || null;
+                            e.target.value = "";
+                            void handleUpload(file);
+                          }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => fileInputRef.current?.click()}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-2 text-xs font-semibold text-on-accent hover:bg-primary-hover transition-colors"
+                        >
+                          <Upload size={13} /> {t("skus.uploadBtn")}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleFormatWhiteBg()}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-elevated px-3.5 py-2 text-xs font-medium text-foreground hover:bg-hover-bg"
+                        >
+                          <Sparkles size={13} /> {t("skus.whiteBgBtn")}
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex flex-wrap gap-2">
-                      <input
-                        ref={fileInputRef}
-                        type="file"
-                        accept="image/png,image/jpeg,image/webp"
-                        className="hidden"
-                        onChange={(e) => void handleUpload(e.target.files?.[0] || null)}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => fileInputRef.current?.click()}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-2 text-xs font-semibold text-on-accent hover:bg-primary-hover transition-colors"
-                      >
-                        <Upload size={13} /> {t("skus.uploadBtn")}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleFormatWhiteBg()}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-elevated px-3.5 py-2 text-xs font-medium text-foreground hover:bg-hover-bg"
-                      >
-                        <Sparkles size={13} /> {t("skus.whiteBgBtn")}
-                      </button>
-                    </div>
+
+                    {uploadedAssets.length > 0 && (
+                      <div className="space-y-2 border-t border-border/70 pt-3">
+                        <div className="text-[0.6875rem] font-mono text-text-muted">
+                          {t("skus.uploadedListLabel", { count: uploadedAssets.length })}
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                          {uploadedAssets.map((asset) => {
+                            const isSelected = activeParentAsset?.id === asset.id;
+                            const isDeleting = deletingAssetId === asset.id;
+                            return (
+                              <div
+                                key={asset.id}
+                                onClick={() => setParentAssetId(asset.id)}
+                                className={`flex items-center gap-2.5 rounded-lg border p-2 cursor-pointer bg-elevated transition-colors ${
+                                  isSelected ? "border-primary ring-1 ring-primary" : "border-border hover:border-border-hover"
+                                }`}
+                              >
+                                <img
+                                  src={resolveCommerceMediaUrl(asset.file_url)}
+                                  alt={asset.title || asset.kind}
+                                  className="w-11 h-11 rounded-md object-cover bg-surface-inset flex-shrink-0"
+                                />
+                                <div className="flex-1 min-w-0">
+                                  <div className="text-xs font-medium text-foreground truncate">{asset.title || asset.kind}</div>
+                                  <div className="text-[0.625rem] font-mono text-text-muted">
+                                    {asset.width && asset.height ? `${asset.width}×${asset.height}` : asset.provider}
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={isDeleting}
+                                  title={t("sidebar.deleteAssetAria")}
+                                  aria-label={t("sidebar.deleteAssetAria")}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void handleDeleteAsset(asset.id);
+                                  }}
+                                  className="inline-flex items-center justify-center rounded-md border border-border bg-surface p-1.5 text-text-muted hover:text-status-failed-fg hover:border-status-failed-border hover:bg-status-failed-bg/40 disabled:opacity-50 flex-shrink-0 transition-colors"
+                                >
+                                  {isDeleting ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -1141,6 +1205,23 @@ export default function CommerceWorkbench() {
                           {t("video.clearRef")}
                         </button>
                       )}
+                      {activeParentAsset && (
+                        <button
+                          type="button"
+                          disabled={deletingAssetId === activeParentAsset.id}
+                          title={t("sidebar.deleteAssetAria")}
+                          aria-label={t("sidebar.deleteAssetAria")}
+                          onClick={() => void handleDeleteAsset(activeParentAsset.id)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-2.5 py-2 text-xs text-text-secondary hover:text-status-failed-fg hover:border-status-failed-border hover:bg-status-failed-bg/40 disabled:opacity-50 transition-colors"
+                        >
+                          {deletingAssetId === activeParentAsset.id ? (
+                            <Loader2 size={13} className="animate-spin" />
+                          ) : (
+                            <Trash2 size={13} />
+                          )}
+                          {t("video.deleteRefBtn")}
+                        </button>
+                      )}
                     </div>
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
@@ -1409,20 +1490,34 @@ export default function CommerceWorkbench() {
                           <div className="p-1.5 space-y-1">
                             <div className="text-[0.6875rem] font-medium text-foreground truncate">{asset.title || asset.kind}</div>
                             <div className="flex items-center justify-between text-[0.625rem] font-mono text-text-muted">
-                              <span>{asset.provider}</span>
-                              <div className="flex items-center gap-1">
-                                <a href={url} download className="hover:text-primary" onClick={(e) => e.stopPropagation()}>
-                                  <Download size={11} />
+                              <span className="truncate">{asset.provider}</span>
+                              <div className="flex items-center gap-1 flex-shrink-0">
+                                <a
+                                  href={url}
+                                  download
+                                  title={t("sidebar.downloadAssetAria")}
+                                  aria-label={t("sidebar.downloadAssetAria")}
+                                  className="inline-flex items-center justify-center rounded-md p-1.5 text-text-muted hover:text-primary hover:bg-surface transition-colors"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  <Download size={13} />
                                 </a>
                                 <button
                                   type="button"
-                                  className="hover:text-status-failed-fg"
+                                  disabled={deletingAssetId === asset.id}
+                                  title={t("sidebar.deleteAssetAria")}
+                                  aria-label={t("sidebar.deleteAssetAria")}
+                                  className="inline-flex items-center justify-center rounded-md p-1.5 text-text-muted hover:text-status-failed-fg hover:bg-surface disabled:opacity-50 transition-colors"
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     void handleDeleteAsset(asset.id);
                                   }}
                                 >
-                                  <Trash2 size={11} />
+                                  {deletingAssetId === asset.id ? (
+                                    <Loader2 size={13} className="animate-spin" />
+                                  ) : (
+                                    <Trash2 size={13} />
+                                  )}
                                 </button>
                               </div>
                             </div>

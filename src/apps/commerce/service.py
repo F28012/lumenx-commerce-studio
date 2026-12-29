@@ -347,10 +347,11 @@ class CommerceService:
             }
             for a in assets
         ]
+        asset_ids = {a.id for a in assets}
         edges = [
             {"id": f"{a.parent_asset_id}->{a.id}", "source": a.parent_asset_id, "target": a.id}
             for a in assets
-            if a.parent_asset_id
+            if a.parent_asset_id and a.parent_asset_id in asset_ids
         ]
         return {"sku_id": sku_id, "nodes": nodes, "edges": edges}
 
