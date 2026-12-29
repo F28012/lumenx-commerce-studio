@@ -4,6 +4,7 @@ import { LayoutGrid, Layers, Wand2, Settings, FileText, Workflow, Store } from "
 import { useTranslations } from "next-intl";
 import clsx from "clsx";
 import LumenXBranding from "./LumenXBranding";
+import AccountMenu from "./AccountMenu";
 import { isTauri } from "@/lib/transport";
 
 export type GlobalTab = "workspace" | "commerce" | "library" | "editor" | "playground" | "atelier" | "settings";
@@ -116,8 +117,9 @@ export default function GlobalSidebar({ activeTab, onTabChange }: GlobalSidebarP
         ))}
       </nav>
 
-      {/* Settings pinned bottom + version */}
+      {/* Settings pinned bottom + account menu + version */}
       <div className="p-2.5 border-t border-glass-border">
+        <AccountMenu />
         <NavButton
           active={activeTab === "settings"}
           label={t("settings")}

@@ -9,10 +9,44 @@ const EXPECTED_SERVICE_NAME = "lumenx-core";
 const EXPECTED_PROTOCOL_VERSION = 1;
 const SERVICE_IDENTITY_TIMEOUT_MS = 5_000;
 
+export type AppAccessUser = {
+    username: string;
+    display_name: string;
+    role: "admin" | "member";
+};
+
+export type AppAccessUserRecord = AppAccessUser & {
+    disabled: boolean;
+    created_at: string;
+    updated_at: string;
+};
+
 export type AppAccessSession = {
     auth_required: boolean;
     authenticated: boolean;
+    auth_modes?: string[];
+    user?: AppAccessUser | null;
 };
+
+type SessionListener = (session: AppAccessSession | null) => void;
+let currentSessionSnapshot: AppAccessSession | null = null;
+const sessionListeners = new Set<SessionListener>();
+
+function publishSession(session: AppAccessSession | null): void {
+    currentSessionSnapshot = session;
+    sessionListeners.forEach(listener => listener(session));
+}
+
+export function getCurrentAppAccessSession(): AppAccessSession | null {
+    return currentSessionSnapshot;
+}
+
+export function subscribeAppAccessSession(listener: SessionListener): () => void {
+    sessionListeners.add(listener);
+    return () => {
+        sessionListeners.delete(listener);
+    };
+}
 
 export type AppServiceIdentity = {
     service: "lumenx-core";
@@ -38,18 +72,38 @@ const parseServiceIdentity = (value: unknown): AppServiceIdentity => {
     return { service: EXPECTED_SERVICE_NAME, protocol_version: EXPECTED_PROTOCOL_VERSION };
 };
 
+const parseUser = (value: unknown): AppAccessUser | null => {
+    if (!isRecord(value)) return null;
+    if (typeof value.username !== "string" || !value.username.trim()) return null;
+    const role = value.role === "admin" ? "admin" : "member";
+    const displayName = typeof value.display_name === "string" && value.display_name.trim()
+        ? value.display_name.trim()
+        : value.username;
+    return { username: value.username, display_name: displayName, role };
+};
+
 const parseSession = (value: unknown): AppAccessSession => {
     if (!isRecord(value) || typeof value.auth_required !== "boolean" || typeof value.authenticated !== "boolean") {
         throw new AppAccessError("Invalid app access session response", "invalid_session");
     }
-    return {
+    const authModes = Array.isArray(value.auth_modes)
+        ? value.auth_modes.filter((item): item is string => typeof item === "string")
+        : undefined;
+    const parsed: AppAccessSession = {
         auth_required: value.auth_required,
         authenticated: value.authenticated,
+        ...(authModes !== undefined ? { auth_modes: authModes } : {}),
+        ...(value.user !== undefined ? { user: parseUser(value.user) } : {}),
     };
+    return parsed;
 };
 
 const sessionUrl = () => `${APP_ACCESS_API_URL}/auth/session`;
 const healthUrl = () => `${APP_ACCESS_API_URL}/health`;
+const authUsersUrl = (username?: string) => (
+    username ? `${APP_ACCESS_API_URL}/auth/users/${encodeURIComponent(username)}` : `${APP_ACCESS_API_URL}/auth/users`
+);
+const changePasswordUrl = () => `${APP_ACCESS_API_URL}/auth/change-password`;
 
 const createTimedHealthSignal = (parentSignal?: AbortSignal): { signal: AbortSignal; cleanup: () => void } => {
     const controller = new AbortController();
@@ -109,7 +163,9 @@ export async function readAppAccessSession(options: { signal?: AbortSignal } = {
     if (!response.ok) {
         throw new AppAccessError("Unable to read app access session", "session_read_failed");
     }
-    return parseSession(await response.json());
+    const session = parseSession(await response.json());
+    publishSession(session);
+    return session;
 }
 
 export async function loginAppAccess(token: string, options: { signal?: AbortSignal } = {}): Promise<AppAccessSession> {
@@ -122,10 +178,117 @@ export async function loginAppAccess(token: string, options: { signal?: AbortSig
         signal: options.signal,
     });
     if (!response.ok) {
-        throw new AppAccessError("Unable to unlock app access", "login_failed");
+        const code = response.status === 429 ? "rate_limited" : "login_failed";
+        throw new AppAccessError("Unable to unlock app access", code);
     }
     parseSession(await response.json());
     return readAppAccessSession({ signal: options.signal });
+}
+
+export async function loginWithCredentials(
+    username: string,
+    password: string,
+    options: { signal?: AbortSignal } = {},
+): Promise<AppAccessSession> {
+    const response = await fetch(sessionUrl(), {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password }),
+        redirect: "error",
+        signal: options.signal,
+    });
+    if (!response.ok) {
+        const code = response.status === 429 ? "rate_limited" : "invalid_credentials";
+        throw new AppAccessError("Invalid username or password", code);
+    }
+    parseSession(await response.json());
+    return readAppAccessSession({ signal: options.signal });
+}
+
+export async function logoutAppAccess(): Promise<void> {
+    const response = await fetch(sessionUrl(), {
+        method: "DELETE",
+        credentials: "include",
+        redirect: "error",
+    });
+    if (!response.ok && response.status !== 401) {
+        throw new AppAccessError("Unable to sign out", "logout_failed");
+    }
+    publishSession({ auth_required: true, authenticated: false, user: null, auth_modes: currentSessionSnapshot?.auth_modes });
+    emitAppAccessSessionExpired();
+}
+
+async function readJsonOrThrow<T>(response: Response, fallbackCode: string): Promise<T> {
+    const body: unknown = await response.json().catch(() => null);
+    if (!response.ok) {
+        const message = isRecord(body) && typeof body.detail === "string" ? body.detail : "Request failed";
+        const code = isRecord(body) && typeof body.code === "string" ? body.code : fallbackCode;
+        throw new AppAccessError(message, code);
+    }
+    return body as T;
+}
+
+export async function changeOwnPassword(currentPassword: string, newPassword: string): Promise<void> {
+    const response = await fetch(changePasswordUrl(), {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+        redirect: "error",
+    });
+    await readJsonOrThrow<{ ok: boolean }>(response, "change_password_failed");
+}
+
+export async function listAuthUsers(): Promise<AppAccessUserRecord[]> {
+    const response = await fetch(authUsersUrl(), {
+        method: "GET",
+        credentials: "include",
+        headers: { "Accept": "application/json" },
+        cache: "no-store",
+        redirect: "error",
+    });
+    const data = await readJsonOrThrow<{ items: AppAccessUserRecord[] }>(response, "list_users_failed");
+    return Array.isArray(data.items) ? data.items : [];
+}
+
+export async function createAuthUser(input: {
+    username: string;
+    display_name?: string;
+    password: string;
+    role: "admin" | "member";
+}): Promise<AppAccessUserRecord> {
+    const response = await fetch(authUsersUrl(), {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+        redirect: "error",
+    });
+    return readJsonOrThrow<AppAccessUserRecord>(response, "create_user_failed");
+}
+
+export async function updateAuthUser(
+    username: string,
+    patch: { display_name?: string; role?: "admin" | "member"; disabled?: boolean; password?: string },
+): Promise<AppAccessUserRecord> {
+    const response = await fetch(authUsersUrl(username), {
+        method: "PATCH",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+        redirect: "error",
+    });
+    return readJsonOrThrow<AppAccessUserRecord>(response, "update_user_failed");
+}
+
+export async function deleteAuthUser(username: string): Promise<void> {
+    const response = await fetch(authUsersUrl(username), {
+        method: "DELETE",
+        credentials: "include",
+        redirect: "error",
+    });
+    await readJsonOrThrow<{ ok: boolean }>(response, "delete_user_failed");
 }
 
 export function emitAppAccessSessionExpired(): void {

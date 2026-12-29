@@ -4,8 +4,10 @@ import { FormEvent, ReactNode, useCallback, useEffect, useRef, useState } from "
 import { useTranslations } from "next-intl";
 import {
     APP_ACCESS_SESSION_EXPIRED_EVENT,
+    AppAccessError,
     installAppAccessAxiosInterceptors,
     loginAppAccess,
+    loginWithCredentials,
     readAppAccessSession,
     readAppServiceIdentity,
     type AppAccessSession,
@@ -31,6 +33,10 @@ export default function AppAccessGate({ children }: AppAccessGateProps) {
     const [state, setState] = useState<GateState>("checking");
     const [hasMountedChildren, setHasMountedChildren] = useState(false);
     const [token, setToken] = useState("");
+    const [username, setUsername] = useState("");
+    const [password, setPassword] = useState("");
+    const [authModes, setAuthModes] = useState<string[]>([]);
+    const [loginTab, setLoginTab] = useState<"account" | "token">("token");
     const [messageKey, setMessageKey] = useState<string | null>(null);
     const [loginPending, setLoginPending] = useState(false);
     const loginPendingRef = useRef(false);
@@ -57,8 +63,12 @@ export default function AppAccessGate({ children }: AppAccessGateProps) {
             setHasMountedChildren(true);
             setMessageKey(null);
             setToken("");
+            setPassword("");
             return;
         }
+        const modes = session.auth_modes ?? [];
+        setAuthModes(modes);
+        setLoginTab(modes.includes("account") ? "account" : "token");
         clearRuntimeEnvironment();
         deactivateProjectEnvironment();
         setState("login");
@@ -164,7 +174,9 @@ export default function AppAccessGate({ children }: AppAccessGateProps) {
         try {
             await readAppServiceIdentity({ signal: controller.signal });
             if (!mountedRef.current || operationEpochRef.current !== epoch || controller.signal.aborted) return;
-            const session = await loginAppAccess(token, { signal: controller.signal });
+            const session = loginTab === "account"
+                ? await loginWithCredentials(username.trim(), password, { signal: controller.signal })
+                : await loginAppAccess(token, { signal: controller.signal });
             if (!mountedRef.current || operationEpochRef.current !== epoch || controller.signal.aborted) return;
             if (!isUnlocked(session)) {
                 throw new Error("Session is still locked");
@@ -173,12 +185,18 @@ export default function AppAccessGate({ children }: AppAccessGateProps) {
             if (!mountedRef.current || operationEpochRef.current !== epoch || controller.signal.aborted) return;
             const environment = activateRuntimeEnvironment(identity);
             await applySession(session, environment, () => mountedRef.current && operationEpochRef.current === epoch && !controller.signal.aborted);
-        } catch {
+        } catch (error) {
             if (!mountedRef.current || operationEpochRef.current !== epoch || controller.signal.aborted) return;
             clearRuntimeEnvironment();
             deactivateProjectEnvironment();
             setState("login");
-            setMessageKey("loginFailed");
+            if (error instanceof AppAccessError && error.code === "rate_limited") {
+                setMessageKey("rateLimited");
+            } else if (loginTab === "account") {
+                setMessageKey("invalidCredentials");
+            } else {
+                setMessageKey("loginFailed");
+            }
         } finally {
             if (loginAbortRef.current === controller) {
                 loginAbortRef.current = null;
@@ -202,6 +220,9 @@ export default function AppAccessGate({ children }: AppAccessGateProps) {
 
     const showLogin = state === "login";
     const showRetry = state === "error";
+    const supportsAccount = authModes.includes("account");
+    const supportsToken = authModes.includes("token") || !supportsAccount;
+    const isAccountMode = showLogin && loginTab === "account" && supportsAccount;
 
     return (
         <>
@@ -219,10 +240,14 @@ export default function AppAccessGate({ children }: AppAccessGateProps) {
                     <div className="space-y-2">
                         <p className="text-xs uppercase tracking-[0.35em] text-primary/80">LumenX</p>
                         <h1 id="app-access-title" className="text-2xl font-semibold text-white">
-                            {showLogin ? t("unlockTitle") : t("checkingTitle")}
+                            {showLogin
+                                ? (isAccountMode ? t("accountLoginTitle") : t("unlockTitle"))
+                                : t("checkingTitle")}
                         </h1>
                         <p className="text-sm leading-6 text-white/65">
-                            {showLogin ? t("unlockBody") : t("checkingBody")}
+                            {showLogin
+                                ? (isAccountMode ? t("accountLoginBody") : t("unlockBody"))
+                                : t("checkingBody")}
                         </p>
                     </div>
 
@@ -232,28 +257,93 @@ export default function AppAccessGate({ children }: AppAccessGateProps) {
                         </div>
                     ) : null}
 
-                    {showLogin ? (
-                        <form className="mt-6 space-y-4" onSubmit={handleLogin}>
-                            <label className="block text-sm font-medium text-white/80" htmlFor="app-access-token">
-                                {t("tokenLabel")}
-                            </label>
-                            <input
-                                id="app-access-token"
-                                type="password"
-                                value={token}
-                                onChange={event => setToken(event.target.value)}
-                                placeholder={t("tokenPlaceholder")}
-                                autoComplete="off"
-                                className="w-full rounded-2xl border border-white/10 bg-black/30 px-4 py-3 text-white outline-none transition focus:border-primary/70"
-                            />
+                    {showLogin && supportsAccount && supportsToken ? (
+                        <div className="mt-5 grid grid-cols-2 gap-1 rounded-2xl border border-white/10 bg-black/30 p-1">
                             <button
-                                type="submit"
-                                disabled={loginPending}
-                                className="w-full rounded-2xl bg-primary px-4 py-3 text-sm font-semibold text-white transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-60"
+                                type="button"
+                                onClick={() => { setLoginTab("account"); setMessageKey(null); }}
+                                className={`rounded-xl px-3 py-2 text-xs font-medium transition ${
+                                    loginTab === "account" ? "bg-primary text-white" : "text-white/65 hover:text-white"
+                                }`}
                             >
-                                {loginPending ? t("unlocking") : t("unlock")}
+                                {t("tabAccount")}
                             </button>
-                        </form>
+                            <button
+                                type="button"
+                                onClick={() => { setLoginTab("token"); setMessageKey(null); }}
+                                className={`rounded-xl px-3 py-2 text-xs font-medium transition ${
+                                    loginTab === "token" ? "bg-primary text-white" : "text-white/65 hover:text-white"
+                                }`}
+                            >
+                                {t("tabToken")}
+                            </button>
+                        </div>
+                    ) : null}
+
+                    {showLogin ? (
+                        isAccountMode ? (
+                            <form className="mt-6 space-y-4" onSubmit={handleLogin}>
+                                <div className="space-y-1.5">
+                                    <label className="block text-sm font-medium text-white/80" htmlFor="app-access-username">
+                                        {t("usernameLabel")}
+                                    </label>
+                                    <input
+                                        id="app-access-username"
+                                        type="text"
+                                        value={username}
+                                        onChange={event => setUsername(event.target.value)}
+                                        placeholder={t("usernamePlaceholder")}
+                                        autoComplete="username"
+                                        required
+                                        className="w-full rounded-2xl border border-white/10 bg-black/30 px-4 py-3 text-white outline-none transition focus:border-primary/70"
+                                    />
+                                </div>
+                                <div className="space-y-1.5">
+                                    <label className="block text-sm font-medium text-white/80" htmlFor="app-access-password">
+                                        {t("passwordLabel")}
+                                    </label>
+                                    <input
+                                        id="app-access-password"
+                                        type="password"
+                                        value={password}
+                                        onChange={event => setPassword(event.target.value)}
+                                        placeholder={t("passwordPlaceholder")}
+                                        autoComplete="current-password"
+                                        required
+                                        className="w-full rounded-2xl border border-white/10 bg-black/30 px-4 py-3 text-white outline-none transition focus:border-primary/70"
+                                    />
+                                </div>
+                                <button
+                                    type="submit"
+                                    disabled={loginPending || !username.trim() || !password}
+                                    className="w-full rounded-2xl bg-primary px-4 py-3 text-sm font-semibold text-white transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-60"
+                                >
+                                    {loginPending ? t("signingIn") : t("signIn")}
+                                </button>
+                            </form>
+                        ) : (
+                            <form className="mt-6 space-y-4" onSubmit={handleLogin}>
+                                <label className="block text-sm font-medium text-white/80" htmlFor="app-access-token">
+                                    {t("tokenLabel")}
+                                </label>
+                                <input
+                                    id="app-access-token"
+                                    type="password"
+                                    value={token}
+                                    onChange={event => setToken(event.target.value)}
+                                    placeholder={t("tokenPlaceholder")}
+                                    autoComplete="off"
+                                    className="w-full rounded-2xl border border-white/10 bg-black/30 px-4 py-3 text-white outline-none transition focus:border-primary/70"
+                                />
+                                <button
+                                    type="submit"
+                                    disabled={loginPending}
+                                    className="w-full rounded-2xl bg-primary px-4 py-3 text-sm font-semibold text-white transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-60"
+                                >
+                                    {loginPending ? t("unlocking") : t("unlock")}
+                                </button>
+                            </form>
+                        )
                     ) : null}
 
                     {state === "checking" ? (
