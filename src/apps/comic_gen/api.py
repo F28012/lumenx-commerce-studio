@@ -71,6 +71,7 @@ from ...utils.app_access import (
     is_access_required,
     is_request_authenticated,
 )
+from ...utils.user_accounts import UserAccountStore
 from ...utils.media_static import ManagedMediaStaticFiles
 from .series_import import ConfirmImportRequest, ImportPreviewUnavailable, MAX_IMPORT_TEXT_BYTES
 from .series_episode import CreateSeriesEpisodeRequest, SeriesEpisodeCreationReceipt
@@ -553,14 +554,20 @@ def _configure_runtime(
             profile_home=configured_values["LUMENX_MULERUN_HOME"], env=runtime_environment.snapshot(),
         )
         if access_state is not None:
+            auth_root = user_root or output_dir
+            user_store = UserAccountStore(auth_root / "auth_users.json")
+            env_snap = runtime_environment.snapshot()
             configure_app_access(
                 access_state,
-                mode=access_mode if access_mode is not None else runtime_environment.snapshot().get("LUMENX_ACCESS_MODE"),
-                token=access_token if access_token is not None else runtime_environment.snapshot().get("LUMENX_ACCESS_TOKEN"),
-                allowed_origins=access_allowed_origins if access_allowed_origins is not None else runtime_environment.snapshot().get("LUMENX_ACCESS_ALLOWED_ORIGINS"),
+                mode=access_mode if access_mode is not None else env_snap.get("LUMENX_ACCESS_MODE"),
+                token=access_token if access_token is not None else env_snap.get("LUMENX_ACCESS_TOKEN"),
+                allowed_origins=access_allowed_origins if access_allowed_origins is not None else env_snap.get("LUMENX_ACCESS_ALLOWED_ORIGINS"),
                 session_ttl_seconds=access_session_ttl_seconds,
                 max_sessions=access_max_sessions,
                 cookie_secure=access_cookie_secure,
+                user_store=user_store,
+                admin_username=env_snap.get("LUMENX_ADMIN_USERNAME"),
+                admin_password=env_snap.get("LUMENX_ADMIN_PASSWORD"),
             )
         _ensure_output_dirs(output_dir)
         from .pipeline import ComicGenPipeline
