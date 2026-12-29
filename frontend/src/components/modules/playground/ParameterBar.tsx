@@ -11,7 +11,7 @@ import {
   supportsPlaygroundParameter,
 } from './playgroundParameterContract';
 import { isWan27TextToImage, isQwen20TextToImage, imageDraftValueText } from './playgroundImageContract';
-import { isLocalPlaygroundImageModel } from './localPlaygroundModels';
+import { isLocalPlaygroundImageModel, resolveLocalImageSize } from './localPlaygroundModels';
 import { ChevronDown, Check } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
@@ -329,6 +329,13 @@ export default function ParameterBar() {
       }
     }
 
+    if (isLocalPlaygroundImageModel(modelId)) {
+      const nextRatio = (patches.aspect_ratio ?? parameters.aspect_ratio ?? ratioDefault) as string;
+      const nextRes = (patches.resolution ?? parameters.resolution ?? resolutionDefault) as string;
+      const computedSize = resolveLocalImageSize(nextRatio, nextRes);
+      if (parameters.size !== computedSize) patches.size = computedSize;
+    }
+
     if (Object.keys(patches).length > 0) setParameters({ ...parameters, ...patches });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [modelId, migratedModel]);
@@ -381,17 +388,59 @@ export default function ParameterBar() {
         {/* ── IMAGE MODE PARAMS ── */}
         {!isVideoMode && (
           <>
-            {/* Size (image-specific, replaces resolution) */}
-            {hasSize && (
-              <ParamDropdown
-                label={t('parameters.imageSize')}
-                value={effectiveParameters.size !== undefined
-                  ? typeof effectiveParameters.size === 'string' ? effectiveParameters.size : imageDraftValueText(effectiveParameters.size)
-                  : sizeDefault}
-                options={sizeOptions}
-                onChange={(v) => updateParam('size', v)}
-                formatOption={formatImageSize}
-              />
+            {isLocalPlaygroundImageModel(modelId) && hasRatio && hasResolution ? (
+              <>
+                <ParamDropdown
+                  label={t('parameters.aspectRatio')}
+                  value={(effectiveParameters.aspect_ratio as string) ?? ratioDefault}
+                  options={ratioOptions}
+                  onChange={(nextRatio) => {
+                    const nextRes = (effectiveParameters.resolution as string) ?? resolutionDefault;
+                    setParameters({
+                      ...parameters,
+                      aspect_ratio: nextRatio,
+                      resolution: nextRes,
+                      size: resolveLocalImageSize(nextRatio, nextRes),
+                    });
+                  }}
+                />
+                <ParamDropdown
+                  label={t('parameters.resolution')}
+                  value={(effectiveParameters.resolution as string) ?? resolutionDefault}
+                  options={resolutionOptions}
+                  onChange={(nextRes) => {
+                    const nextRatio = (effectiveParameters.aspect_ratio as string) ?? ratioDefault;
+                    setParameters({
+                      ...parameters,
+                      aspect_ratio: nextRatio,
+                      resolution: nextRes,
+                      size: resolveLocalImageSize(nextRatio, nextRes),
+                    });
+                  }}
+                />
+                <div className="col-span-2 flex items-center justify-between px-1 font-mono text-[0.625rem] text-text-muted">
+                  <span>{t('parameters.outputPixels')}</span>
+                  <span>
+                    {resolveLocalImageSize(
+                      (effectiveParameters.aspect_ratio as string) ?? ratioDefault,
+                      (effectiveParameters.resolution as string) ?? resolutionDefault,
+                    ).replace('x', '×')}
+                  </span>
+                </div>
+              </>
+            ) : (
+              /* Size (image-specific, replaces resolution) */
+              hasSize && (
+                <ParamDropdown
+                  label={t('parameters.imageSize')}
+                  value={effectiveParameters.size !== undefined
+                    ? typeof effectiveParameters.size === 'string' ? effectiveParameters.size : imageDraftValueText(effectiveParameters.size)
+                    : sizeDefault}
+                  options={sizeOptions}
+                  onChange={(v) => updateParam('size', v)}
+                  formatOption={formatImageSize}
+                />
+              )
             )}
 
             {/* Quality (GPT-Image-2 specific) */}
@@ -404,8 +453,8 @@ export default function ParameterBar() {
               />
             )}
 
-            {/* Batch — spans full width if no quality, else single col */}
-            <div className={!hasQuality && !hasSize ? 'col-span-2' : hasSize && !hasQuality ? '' : ''}>
+            {/* Batch — spans full width if local image or no quality/size */}
+            <div className={isLocalPlaygroundImageModel(modelId) || (!hasQuality && !hasSize) ? 'col-span-2' : ''}>
               {batchPills}
             </div>
 

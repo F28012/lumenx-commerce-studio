@@ -11,6 +11,7 @@ import { isSeedanceModel, PlaygroundCapabilityError, requireSeedanceCapability }
 import { buildPlaygroundRequestParameters, supportsPlaygroundNegativePrompt } from './playgroundParameterContract';
 import { buildWan27ImageRequestParameters, isWan27TextToImage, isQwen20TextToImage, wan27ImageRetryNeedsEditing, qwen20ImageRetryNeedsEditing } from './playgroundImageContract';
 import ResultCard from './ResultCard';
+import { isLocalPlaygroundModel, LOCAL_WAN22_I2V_ID } from './localPlaygroundModels';
 import GalleryView from './GalleryView';
 import DetailPanel from './DetailPanel';
 import QueuePanel from './QueuePanel';
@@ -146,8 +147,16 @@ export default function ResultGallery({ onLoadMore }: ResultGalleryProps = {}) {
   }, [detailGen?.id, t]);
 
   // Image result → "Generate video": set the image as i2v reference and switch mode.
+  // If user is on a local image model and hasn't pinned a cloud i2v model, prefer local Wan 2.2.
   const handleGenerateVideo = useCallback(
-    (mediaPath: string) => resultAsReference(mediaPath, 'image', 'i2v'),
+    (mediaPath: string) => {
+      const state = usePlaygroundStore.getState();
+      const wasLocal = isLocalPlaygroundModel(state.modelId);
+      resultAsReference(mediaPath, 'image', 'i2v');
+      if (wasLocal && !state.modelPreferences.i2v) {
+        state.setModelId(LOCAL_WAN22_I2V_ID);
+      }
+    },
     [resultAsReference],
   );
 

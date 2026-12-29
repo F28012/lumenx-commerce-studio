@@ -1856,7 +1856,8 @@
       "empty": "未检测到本地模型文件。",
       "useInPlaygroundHint": "可在上方「模型」下拉直接选择本地模型，或点快捷切换：",
       "useImage": "使用 Z-Image Turbo",
-      "useVideo": "使用 Wan 2.2",
+      "useTextToVideo": "本地文生视频",
+      "useVideo": "本地图生视频",
       "runInCommerceHint": "本地生图/生视频可在电商工作台直接调用",
       "openCommerce": "电商工作台",
       "folders": {
@@ -2033,6 +2034,7 @@
       "quality": "画质",
       "aspectRatio": "画面比例",
       "resolution": "分辨率",
+      "outputPixels": "输出像素",
       "duration": "时长",
       "durationFixedSuffix": "(固定)",
       "shotType": "镜头类型",

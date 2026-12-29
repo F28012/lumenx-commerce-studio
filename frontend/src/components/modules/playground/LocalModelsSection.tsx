@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ChevronDown, Cpu, ExternalLink, RefreshCw } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { playgroundApi, type PlaygroundLocalModelsResponse } from '@/lib/api';
-import { LOCAL_WAN22_I2V_ID, LOCAL_ZIMAGE_T2I_ID } from './localPlaygroundModels';
+import { LOCAL_WAN22_I2V_ID, LOCAL_WAN22_T2V_ID, LOCAL_ZIMAGE_T2I_ID } from './localPlaygroundModels';
 import { usePlaygroundStore } from './usePlaygroundStore';
 
 const FOLDER_ORDER = [
@@ -162,6 +162,17 @@ export default function LocalModelsSection() {
                     className="rounded-md border border-border bg-elevated px-2 py-1 text-[0.625rem] font-medium text-foreground hover:border-primary hover:text-primary disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                   >
                     {t('useImage')}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!(hasZImage && hasWan22)}
+                    onClick={() => {
+                      setMode('t2v');
+                      setModelId(LOCAL_WAN22_T2V_ID);
+                    }}
+                    className="rounded-md border border-border bg-elevated px-2 py-1 text-[0.625rem] font-medium text-foreground hover:border-primary hover:text-primary disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                  >
+                    {t('useTextToVideo')}
                   </button>
                   <button
                     type="button"

@@ -146,6 +146,8 @@ function CompletedCard({ generation, outputIndex, onGenerateVideo, onOpenDetail 
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState(false);
   const [imgError, setImgError] = useState(false);
+  const [videoHovered, setVideoHovered] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const saved = output?.saved_to_library ?? false;
   const mediaUrl = output?.media_path ? getMediaUrl(output.media_path) : null;
@@ -225,11 +227,41 @@ function CompletedCard({ generation, outputIndex, onGenerateVideo, onOpenDetail 
       onClick={() => onOpenDetail?.(generation, output?.id)}
     >
       {/* Media area */}
-      <div className="relative overflow-hidden bg-elevated" style={{ aspectRatio: '16/9' }}>
+      <div
+        className="relative overflow-hidden bg-elevated"
+        style={{ aspectRatio: '16/9' }}
+        onMouseEnter={() => {
+          if (isVideo && videoRef.current) {
+            setVideoHovered(true);
+            void videoRef.current.play().catch(() => {});
+          }
+        }}
+        onMouseLeave={() => {
+          if (isVideo && videoRef.current) {
+            setVideoHovered(false);
+            videoRef.current.pause();
+          }
+        }}
+      >
         {mediaUrl ? (
           isVideo ? (
-            <div className="w-full h-full bg-gradient-to-br from-elevated to-surface flex items-center justify-center">
-              <Video className="w-8 h-8 text-text-muted" />
+            <div className="relative w-full h-full bg-elevated">
+              <video
+                ref={videoRef}
+                src={mediaUrl}
+                muted
+                loop
+                playsInline
+                preload="metadata"
+                className="w-full h-full object-cover"
+              />
+              {!videoHovered && (
+                <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/20">
+                  <span className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/25 bg-black/55 backdrop-blur-sm">
+                    <Video className="w-4 h-4 text-white" />
+                  </span>
+                </div>
+              )}
             </div>
           ) : imgError ? (
             <div className="w-full h-full bg-gradient-to-br from-elevated to-surface flex flex-col items-center justify-center gap-1.5">
@@ -335,6 +367,16 @@ function CompletedCard({ generation, outputIndex, onGenerateVideo, onOpenDetail 
           {typeof generation.parameters.resolution === 'string' && generation.parameters.resolution && !generation.parameters.size && (
             <span className="font-mono text-[0.5625rem] bg-glass text-text-muted rounded px-[6px] py-[2px]">
               {generation.parameters.resolution as string}
+            </span>
+          )}
+          {isVideo && typeof generation.parameters.aspect_ratio === 'string' && generation.parameters.aspect_ratio && (
+            <span className="font-mono text-[0.5625rem] bg-glass text-text-muted rounded px-[6px] py-[2px]">
+              {generation.parameters.aspect_ratio as string}
+            </span>
+          )}
+          {isVideo && typeof generation.parameters.duration === 'number' && generation.parameters.duration > 0 && (
+            <span className="font-mono text-[0.5625rem] bg-glass text-text-muted rounded px-[6px] py-[2px]">
+              {generation.parameters.duration}s
             </span>
           )}
           {/* Mode badge */}

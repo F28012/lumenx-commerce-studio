@@ -4,6 +4,46 @@ import type { PlaygroundMode } from './usePlaygroundStore';
 export const LOCAL_ZIMAGE_T2I_ID = 'comfyui/z-image-turbo-t2i';
 export const LOCAL_ZIMAGE_I2I_ID = 'comfyui/z-image-turbo-i2i';
 export const LOCAL_WAN22_I2V_ID = 'comfyui/wan2.2-i2v-4step';
+export const LOCAL_WAN22_T2V_ID = 'comfyui/wan2.2-t2v-4step';
+
+export const LOCAL_IMAGE_RATIOS = ['1:1', '4:5', '3:4', '4:3', '16:9', '9:16', '3:2', '2:3'] as const;
+export const LOCAL_IMAGE_RESOLUTION_TIERS = ['768P', '1K', '1.5K'] as const;
+export const LOCAL_VIDEO_RATIOS = ['16:9', '9:16', '4:3', '3:4', '4:5', '1:1'] as const;
+export const LOCAL_VIDEO_RESOLUTIONS = ['480P', '540P', '720P'] as const;
+
+const LOCAL_IMAGE_MAX_EDGE: Record<string, number> = {
+  '768P': 768,
+  '1K': 1024,
+  '1.5K': 1536,
+};
+
+function snap16(value: number, maxEdge: number): number {
+  const clamped = Math.max(256, Math.min(maxEdge, value));
+  return Math.max(256, Math.min(maxEdge, Math.round(clamped / 16) * 16));
+}
+
+export function resolveLocalImageSize(ratio: string, resolutionTier: string): string {
+  const cleanRatio = ratio.trim();
+  const maxEdge = LOCAL_IMAGE_MAX_EDGE[resolutionTier] ?? 1024;
+  if (cleanRatio === '16:9' && resolutionTier === '1K') return '1280x720';
+  if (cleanRatio === '9:16' && resolutionTier === '1K') return '720x1280';
+  if (cleanRatio === '4:5' && resolutionTier === '1K') return '1024x1280';
+  if (cleanRatio === '5:4' && resolutionTier === '1K') return '1280x1024';
+  const parts = cleanRatio.split(':').map((v) => Number.parseFloat(v));
+  const rw = parts.length === 2 && Number.isFinite(parts[0]) && parts[0] > 0 ? parts[0] : 1;
+  const rh = parts.length === 2 && Number.isFinite(parts[1]) && parts[1] > 0 ? parts[1] : 1;
+  const w = rw >= rh ? maxEdge : snap16((maxEdge * rw) / rh, maxEdge);
+  const h = rh >= rw ? maxEdge : snap16((maxEdge * rh) / rw, maxEdge);
+  return `${snap16(w, maxEdge)}x${snap16(h, maxEdge)}`;
+}
+
+export const LOCAL_IMAGE_SIZE_OPTIONS = Array.from(
+  new Set(
+    LOCAL_IMAGE_RESOLUTION_TIERS.flatMap((tier) =>
+      LOCAL_IMAGE_RATIOS.map((ratio) => resolveLocalImageSize(ratio, tier)),
+    ),
+  ),
+);
 
 export const LOCAL_PLAYGROUND_MODELS: PlaygroundModelOption[] = [
   {
@@ -16,8 +56,16 @@ export const LOCAL_PLAYGROUND_MODELS: PlaygroundModelOption[] = [
     capabilities: ['t2i', 'i2i'],
     duration: null,
     params: {
+      ratio: {
+        options: [...LOCAL_IMAGE_RATIOS],
+        default: '1:1',
+      },
+      resolution: {
+        options: [...LOCAL_IMAGE_RESOLUTION_TIERS],
+        default: '1K',
+      },
       size: {
-        options: ['1024x1024', '1024x1280', '1280x1024', '1280x720', '720x1280'],
+        options: LOCAL_IMAGE_SIZE_OPTIONS,
         default: '1024x1024',
       },
       seed: { min: 0, max: 2147483647 },
@@ -38,8 +86,16 @@ export const LOCAL_PLAYGROUND_MODELS: PlaygroundModelOption[] = [
     capabilities: ['i2i'],
     duration: null,
     params: {
+      ratio: {
+        options: [...LOCAL_IMAGE_RATIOS],
+        default: '1:1',
+      },
+      resolution: {
+        options: [...LOCAL_IMAGE_RESOLUTION_TIERS],
+        default: '1K',
+      },
       size: {
-        options: ['1024x1024', '1024x1280', '1280x1024', '1280x720', '720x1280'],
+        options: LOCAL_IMAGE_SIZE_OPTIONS,
         default: '1024x1024',
       },
       seed: { min: 0, max: 2147483647 },
@@ -49,6 +105,35 @@ export const LOCAL_PLAYGROUND_MODELS: PlaygroundModelOption[] = [
     },
     maxReferenceImages: 1,
     referenceImageMimeTypes: ['image/png', 'image/jpeg', 'image/webp'],
+  },
+  {
+    id: LOCAL_WAN22_T2V_ID,
+    displayName: 'Wan 2.2 T2V 4-Step (Local GPU)',
+    family: 'comfyui',
+    description: 'Two-stage local text-to-video: Z-Image Turbo first frame + Wan 2.2 14B 4-step I2V (24fps MP4).',
+    recommended: false,
+    badges: ['LOCAL'],
+    capabilities: ['t2v'],
+    duration: {
+      type: 'buttons',
+      options: [3, 4, 5],
+      default: 3,
+    },
+    params: {
+      ratio: {
+        options: [...LOCAL_VIDEO_RATIOS],
+        default: '16:9',
+      },
+      resolution: {
+        options: [...LOCAL_VIDEO_RESOLUTIONS],
+        default: '480P',
+      },
+      seed: { min: 0, max: 2147483647 },
+      negativePrompt: true,
+      promptExtend: false,
+      watermark: false,
+    },
+    maxReferenceImages: 0,
   },
   {
     id: LOCAL_WAN22_I2V_ID,
@@ -65,8 +150,12 @@ export const LOCAL_PLAYGROUND_MODELS: PlaygroundModelOption[] = [
     },
     params: {
       ratio: {
-        options: ['16:9', '9:16', '4:5', '1:1'],
+        options: [...LOCAL_VIDEO_RATIOS],
         default: '16:9',
+      },
+      resolution: {
+        options: [...LOCAL_VIDEO_RESOLUTIONS],
+        default: '480P',
       },
       seed: { min: 0, max: 2147483647 },
       negativePrompt: true,

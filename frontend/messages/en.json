@@ -1856,7 +1856,8 @@
       "empty": "No local model files found.",
       "useInPlaygroundHint": "Pick local models from the Model dropdown above, or quick-switch:",
       "useImage": "Use Z-Image Turbo",
-      "useVideo": "Use Wan 2.2",
+      "useTextToVideo": "Local T2V",
+      "useVideo": "Local I2V",
       "runInCommerceHint": "Run local generation directly in Commerce Workbench",
       "openCommerce": "Commerce",
       "folders": {
@@ -2033,6 +2034,7 @@
       "quality": "Quality",
       "aspectRatio": "Aspect ratio",
       "resolution": "Resolution",
+      "outputPixels": "Output size",
       "duration": "Duration",
       "durationFixedSuffix": "(fixed)",
       "shotType": "Shot type",
