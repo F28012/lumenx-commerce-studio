@@ -75,16 +75,38 @@ def image_dimensions_for_comfy(width: int, height: int, *, max_edge: int = 1280)
     return (snap_dim(int(round(w * scale)), maximum=max_edge), snap_dim(int(round(h * scale)), maximum=max_edge))
 
 
-def wan_dimensions_for_aspect(aspect_ratio: str) -> Tuple[int, int]:
-    """Return 16GB-VRAM-friendly Wan 2.2 I2V dimensions (all multiples of 16)."""
+def wan_dimensions_for_aspect(aspect_ratio: str, *, resolution: str = "480P") -> Tuple[int, int]:
+    """Return Wan 2.2 I2V dimensions (all multiples of 16) for aspect ratio & resolution tier."""
     ratio = (aspect_ratio or "16:9").strip()
-    if ratio == "9:16":
-        return (480, 832)
-    if ratio == "4:5":
-        return (512, 640)
-    if ratio == "1:1":
-        return (640, 640)
-    return (832, 480)
+    tier = (resolution or "480P").strip().upper()
+    table: Dict[str, Dict[str, Tuple[int, int]]] = {
+        "480P": {
+            "16:9": (832, 480),
+            "9:16": (480, 832),
+            "4:3": (640, 480),
+            "3:4": (480, 640),
+            "4:5": (512, 640),
+            "1:1": (640, 640),
+        },
+        "540P": {
+            "16:9": (960, 544),
+            "9:16": (544, 960),
+            "4:3": (720, 544),
+            "3:4": (544, 720),
+            "4:5": (576, 720),
+            "1:1": (720, 720),
+        },
+        "720P": {
+            "16:9": (1280, 720),
+            "9:16": (720, 1280),
+            "4:3": (960, 720),
+            "3:4": (720, 960),
+            "4:5": (768, 960),
+            "1:1": (960, 960),
+        },
+    }
+    tier_map = table.get(tier, table["480P"])
+    return tier_map.get(ratio, tier_map["16:9"])
 
 
 def wan_frame_count(duration_sec: int, *, fps: int = 24, min_frames: int = 49, max_frames: int = 121) -> int:

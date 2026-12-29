@@ -33,11 +33,13 @@ from ...utils.media_refs import resolve_local_media_path
 LOCAL_ZIMAGE_T2I_MODEL_ID = "comfyui/z-image-turbo-t2i"
 LOCAL_ZIMAGE_I2I_MODEL_ID = "comfyui/z-image-turbo-i2i"
 LOCAL_WAN22_I2V_MODEL_ID = "comfyui/wan2.2-i2v-4step"
+LOCAL_WAN22_T2V_MODEL_ID = "comfyui/wan2.2-t2v-4step"
 
 LOCAL_COMFYUI_MODEL_IDS = frozenset({
     LOCAL_ZIMAGE_T2I_MODEL_ID,
     LOCAL_ZIMAGE_I2I_MODEL_ID,
     LOCAL_WAN22_I2V_MODEL_ID,
+    LOCAL_WAN22_T2V_MODEL_ID,
 })
 
 _SIZE_RE = re.compile(r"^(\d+)\s*[x*×]\s*(\d+)$", re.IGNORECASE)
@@ -62,6 +64,9 @@ def validate_local_comfyui_request(gen: PlaygroundGeneration) -> None:
             raise IntentValidationError("Wan 2.2 I2V requires mode 'i2v'")
         if not gen.input_media:
             raise IntentValidationError("Wan 2.2 I2V requires a starting reference image")
+    elif gen.model_id == LOCAL_WAN22_T2V_MODEL_ID:
+        if gen.mode != PlaygroundMode.T2V:
+            raise IntentValidationError("Wan 2.2 T2V requires mode 't2v'")
     elif gen.model_id == LOCAL_ZIMAGE_I2I_MODEL_ID:
         if gen.mode not in (PlaygroundMode.T2I, PlaygroundMode.I2I):
             raise IntentValidationError("Z-Image Turbo I2I requires an image mode")
@@ -97,8 +102,8 @@ def parse_image_size(raw: Any, default: Tuple[int, int] = (1024, 1024)) -> Tuple
     if isinstance(raw, str):
         match = _SIZE_RE.match(raw.strip())
         if match:
-            return image_dimensions_for_comfy(int(match.group(1)), int(match.group(2)), max_edge=1280)
-    return image_dimensions_for_comfy(default[0], default[1], max_edge=1280)
+            return image_dimensions_for_comfy(int(match.group(1)), int(match.group(2)), max_edge=1536)
+    return image_dimensions_for_comfy(default[0], default[1], max_edge=1536)
 
 
 def _resolve_seed(raw: Any) -> int:
@@ -115,6 +120,55 @@ def _safe_stem(generation_id: str, attempt_id: str) -> str:
     raw = f"{generation_id}_{attempt_id}"
     cleaned = _SAFE_ID_RE.sub("_", raw).strip("_")
     return cleaned[:120] or f"local_{secrets.token_hex(6)}"
+
+
+def _wait_for_comfy_artifact(
+    provider: ComfyUIProvider,
+    prompt_id: str,
+    *,
+    target_kind: str,
+    max_wait: float,
+    poll_interval_sec: float,
+) -> dict[str, Any]:
+    deadline = time.monotonic() + max_wait
+    artifacts: list[dict[str, Any]] = []
+    while time.monotonic() < deadline:
+        result = provider.poll_history(prompt_id)
+        status = result.get("status")
+        if status == "failed":
+            raise ComfyUIProviderError(
+                f"ComfyUI 执行失败：{result.get('error') or 'unknown error'}",
+                code="execution_failed",
+            )
+        if status == "succeeded":
+            artifacts = result.get("outputs") or []
+            break
+        time.sleep(poll_interval_sec)
+
+    if not artifacts:
+        raise ComfyUIProviderError(
+            f"ComfyUI 在 {int(max_wait)} 秒内未返回输出产物（prompt_id={prompt_id}）。",
+            code="timeout",
+        )
+    return next((a for a in artifacts if a.get("kind") == target_kind), artifacts[0])
+
+
+def _t2i_dimensions_for_aspect(aspect_ratio: str, *, resolution: str = "480P") -> Tuple[int, int]:
+    ratio = (aspect_ratio or "16:9").strip()
+    tier = (resolution or "480P").strip().upper()
+    max_edge = 1280 if tier in ("480P", "540P", "720P") else 1024
+    ratio_map = {
+        "16:9": (16, 9),
+        "9:16": (9, 16),
+        "4:3": (4, 3),
+        "3:4": (3, 4),
+        "4:5": (4, 5),
+        "1:1": (1, 1),
+    }
+    rw, rh = ratio_map.get(ratio, (16, 9))
+    if rw >= rh:
+        return image_dimensions_for_comfy(max_edge, int(round(max_edge * rh / rw)), max_edge=max_edge)
+    return image_dimensions_for_comfy(int(round(max_edge * rw / rh)), max_edge, max_edge=max_edge)
 
 
 def execute_local_comfyui_attempt(
@@ -144,7 +198,8 @@ def execute_local_comfyui_attempt(
     params = gen.parameters or {}
     seed = _resolve_seed(params.get("seed"))
     prompt_text = (gen.prompt or "").strip()
-    is_video = gen.model_id == LOCAL_WAN22_I2V_MODEL_ID
+    is_t2v = gen.model_id == LOCAL_WAN22_T2V_MODEL_ID
+    is_video = gen.model_id in (LOCAL_WAN22_I2V_MODEL_ID, LOCAL_WAN22_T2V_MODEL_ID)
 
     if is_video:
         workflow = workflows.get("i2v")
@@ -153,15 +208,50 @@ def execute_local_comfyui_attempt(
                 "未检测到完整的 Wan 2.2 I2V 模型组合（需要 high/low noise UNET、umt5_xxl、wan_2.1_vae）。",
                 code="model_missing",
             )
-        if not gen.input_media:
-            raise IntentValidationError("Wan 2.2 I2V requires a starting reference image")
-        src_path = resolve_local_media_path(gen.input_media[0], output_root=str(data_dir))
-        if not src_path or not os.path.isfile(src_path):
-            raise ComfyUIProviderError("找不到起始参考图文件，请重新上传后再试。", code="missing_input")
-
-        uploaded_name = provider.upload_image(Path(src_path))
         aspect_ratio = str(params.get("aspect_ratio") or params.get("ratio") or "16:9")
-        width, height = wan_dimensions_for_aspect(aspect_ratio)
+        resolution = str(params.get("resolution") or "480P").strip().upper()
+        if is_t2v:
+            # Two-stage local T2V: synthesize first frame via Z-Image Turbo, then animate via Wan 2.2.
+            t2i_wf = workflows.get("scene_t2i")
+            if not t2i_wf:
+                raise ComfyUIProviderError(
+                    "本地文生视频需要 Z-Image Turbo 生成首帧（未检测到 z_image_turbo_bf16 / qwen_3_4b / ae.safetensors）。",
+                    code="model_missing",
+                )
+            frame_w, frame_h = _t2i_dimensions_for_aspect(aspect_ratio, resolution=resolution)
+            t2i_pid = provider.submit_workflow(
+                t2i_wf,
+                variables={
+                    "PROMPT": prompt_text,
+                    "NEGATIVE_PROMPT": "",
+                    "WIDTH": frame_w,
+                    "HEIGHT": frame_h,
+                    "SEED": seed,
+                },
+                client_id="lumenx-playground",
+            )
+            frame_art = _wait_for_comfy_artifact(
+                provider,
+                t2i_pid,
+                target_kind="image",
+                max_wait=timeout_sec if timeout_sec is not None else 300.0,
+                poll_interval_sec=poll_interval_sec,
+            )
+            first_frame_dir = data_dir / "playground" / "images"
+            first_frame_dir.mkdir(parents=True, exist_ok=True)
+            frame_suffix = Path(str(frame_art.get("filename") or "")).suffix.lower() or ".png"
+            first_frame_path = first_frame_dir / f"{_safe_stem(gen.id, attempt_id)}_keyframe{frame_suffix}"
+            provider.download_output(frame_art, first_frame_path)
+            uploaded_name = provider.upload_image(first_frame_path)
+        else:
+            if not gen.input_media:
+                raise IntentValidationError("Wan 2.2 I2V requires a starting reference image")
+            src_path = resolve_local_media_path(gen.input_media[0], output_root=str(data_dir))
+            if not src_path or not os.path.isfile(src_path):
+                raise ComfyUIProviderError("找不到起始参考图文件，请重新上传后再试。", code="missing_input")
+            uploaded_name = provider.upload_image(Path(src_path))
+
+        width, height = wan_dimensions_for_aspect(aspect_ratio, resolution=resolution)
         raw_duration = params.get("duration", 3)
         try:
             duration_sec = max(2, min(5, int(round(float(raw_duration)))))
@@ -220,29 +310,13 @@ def execute_local_comfyui_attempt(
         variables=variables,
         client_id="lumenx-playground",
     )
-
-    deadline = time.monotonic() + max_wait
-    artifacts: list[dict[str, Any]] = []
-    while time.monotonic() < deadline:
-        result = provider.poll_history(prompt_id)
-        status = result.get("status")
-        if status == "failed":
-            raise ComfyUIProviderError(
-                f"ComfyUI 执行失败：{result.get('error') or 'unknown error'}",
-                code="execution_failed",
-            )
-        if status == "succeeded":
-            artifacts = result.get("outputs") or []
-            break
-        time.sleep(poll_interval_sec)
-
-    if not artifacts:
-        raise ComfyUIProviderError(
-            f"ComfyUI 在 {int(max_wait)} 秒内未返回输出产物（prompt_id={prompt_id}）。",
-            code="timeout",
-        )
-
-    chosen = next((a for a in artifacts if a.get("kind") == target_kind), artifacts[0])
+    chosen = _wait_for_comfy_artifact(
+        provider,
+        prompt_id,
+        target_kind=target_kind,
+        max_wait=max_wait,
+        poll_interval_sec=poll_interval_sec,
+    )
     suffix = Path(str(chosen.get("filename") or "")).suffix.lower() or default_suffix
     output_subdir.mkdir(parents=True, exist_ok=True)
     dest_path = output_subdir / f"{_safe_stem(gen.id, attempt_id)}{suffix}"
