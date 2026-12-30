@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ChevronDown, Cpu, ExternalLink, RefreshCw } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { playgroundApi, type PlaygroundLocalModelsResponse } from '@/lib/api';
-import { LOCAL_WAN22_I2V_ID, LOCAL_WAN22_T2V_ID, LOCAL_ZIMAGE_T2I_ID } from './localPlaygroundModels';
+import { LOCAL_QWEN_IMAGE_EDIT_ID, LOCAL_WAN22_I2V_ID, LOCAL_WAN22_T2V_ID, LOCAL_ZIMAGE_T2I_ID } from './localPlaygroundModels';
 import { usePlaygroundStore } from './usePlaygroundStore';
 
 const FOLDER_ORDER = [
@@ -23,7 +23,7 @@ export default function LocalModelsSection() {
   const [data, setData] = useState<PlaygroundLocalModelsResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(false);
 
   const loadModels = useCallback(async () => {
     setLoading(true);
@@ -45,6 +45,7 @@ export default function LocalModelsSection() {
   const nonEmptyFolders = FOLDER_ORDER.filter((key) => (data?.models?.[key]?.length ?? 0) > 0);
   const runnable = data?.runnable ?? [];
   const hasZImage = runnable.length === 0 ? Boolean(data?.reachable) : runnable.includes('z_image_turbo');
+  const hasQwenEdit = runnable.includes('qwen_image_edit_2511');
   const hasWan22 = runnable.length === 0 ? Boolean(data?.reachable) : runnable.includes('wan22_i2v');
   const device = data?.devices?.[0];
   const vramLabel =
@@ -162,6 +163,17 @@ export default function LocalModelsSection() {
                     className="rounded-md border border-border bg-elevated px-2 py-1 text-[0.625rem] font-medium text-foreground hover:border-primary hover:text-primary disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                   >
                     {t('useImage')}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!hasQwenEdit}
+                    onClick={() => {
+                      setMode('i2i');
+                      setModelId(LOCAL_QWEN_IMAGE_EDIT_ID);
+                    }}
+                    className="rounded-md border border-border bg-elevated px-2 py-1 text-[0.625rem] font-medium text-foreground hover:border-primary hover:text-primary disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                  >
+                    {t('useQwenEdit')}
                   </button>
                   <button
                     type="button"

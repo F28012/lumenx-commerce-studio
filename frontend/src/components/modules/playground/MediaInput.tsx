@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, useCallback } from 'react';
-import { ImagePlus, Film, X } from 'lucide-react';
+import { ImagePlus, Film, Trash2, X } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { API_URL, playgroundApi } from '@/lib/api';
 import { usePlaygroundStore, type PlaygroundMode } from './usePlaygroundStore';
@@ -136,9 +136,11 @@ function resolveMediaSrc(path: string): string {
 
 function SingleRefPreview({
   path,
+  removeLabel,
   onRemove,
 }: {
   path: string;
+  removeLabel: string;
   onRemove: () => void;
 }) {
   const [meta, setMeta] = useState<string | null>(null);
@@ -147,7 +149,7 @@ function SingleRefPreview({
 
   return (
     <div className="flex items-center gap-3 p-3 rounded-[14px] bg-surface-inset border border-border-subtle">
-      <div className="group relative w-20 h-20 shrink-0 rounded-[12px] overflow-hidden bg-elevated border border-border-subtle">
+      <div className="relative w-20 h-20 shrink-0 rounded-[12px] overflow-hidden bg-elevated border border-border-subtle">
         {video ? (
           <video
             src={resolveMediaSrc(path)}
@@ -172,13 +174,18 @@ function SingleRefPreview({
           />
         )}
 
-        {/* Remove badge on hover (functional black corner scrim) */}
+        {/* Always-visible remove badge (functional black corner scrim) */}
         <button
           type="button"
-          onClick={onRemove}
-          className="absolute top-1 right-1 w-4 h-4 rounded-full bg-black/70 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
+          onClick={(e) => {
+            e.stopPropagation();
+            onRemove();
+          }}
+          aria-label={removeLabel}
+          title={removeLabel}
+          className="absolute top-1 right-1 w-6 h-6 rounded-full bg-black/75 hover:bg-black/90 text-white flex items-center justify-center transition-colors shadow-sm"
         >
-          <X className="w-3 h-3" />
+          <X className="w-3.5 h-3.5" />
         </button>
       </div>
 
@@ -190,6 +197,19 @@ function SingleRefPreview({
           {meta ?? ext}
         </div>
       </div>
+
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onRemove();
+        }}
+        aria-label={removeLabel}
+        title={removeLabel}
+        className="shrink-0 inline-flex items-center justify-center w-8 h-8 rounded-lg border border-border-subtle bg-elevated text-text-muted hover:text-status-failed-fg hover:border-status-failed-border hover:bg-status-failed-bg/40 transition-colors"
+      >
+        <Trash2 className="w-4 h-4" />
+      </button>
     </div>
   );
 }
@@ -247,12 +267,19 @@ export default function MediaInput() {
   const shouldRenderMediaInput = MODE_CONFIG[mode] !== undefined;
   let config = MODE_CONFIG[mode] ?? MODE_CONFIG.t2i!;
 
+  const modelMaxRefs = getModelOption(modelId)?.maxReferenceImages ?? 0;
   const r2vImageLimit = mode === 'r2v' ? r2vImageLimitForModel(modelId) : null;
 
   if (config && mode === 'r2v' && r2vImageLimit !== null) {
     config = {
       ...config,
       maxFiles: r2vImageLimit,
+    };
+  } else if (config && mode === 'i2i' && modelMaxRefs > 1) {
+    config = {
+      ...config,
+      multiple: true,
+      maxFiles: modelMaxRefs,
     };
   }
 
@@ -392,9 +419,15 @@ export default function MediaInput() {
   );
 
   const handleRemove = (index: number) => {
-    const updated = inputMedia.filter((_, i) => i !== index);
+    const latest = usePlaygroundStore.getState().inputMedia;
+    const updated = latest.filter((_, i) => i !== index);
     setMediaError(null);
     setInputMedia(updated);
+  };
+
+  const handleClearAll = () => {
+    setMediaError(null);
+    setInputMedia([]);
   };
 
   const handleReplace = () => {
@@ -554,8 +587,8 @@ export default function MediaInput() {
           <div className="flex flex-wrap gap-2">
             {inputMedia.map((path, index) => (
               <div
-                key={path + index}
-                className="group relative w-[72px] h-[72px] rounded-[14px] overflow-hidden bg-elevated border border-border-subtle"
+                key={`${path}-${index}`}
+                className="relative w-[72px] h-[72px] rounded-[14px] overflow-hidden bg-elevated border border-border-subtle"
               >
                 {isVideoPath(path) ? (
                   <video
@@ -571,20 +604,24 @@ export default function MediaInput() {
                   />
                 )}
 
-                {/* Remove badge on hover (functional black corner scrim) */}
+                {/* Always-visible remove badge (functional black corner scrim) */}
                 <button
                   type="button"
-                  onClick={() => handleRemove(index)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleRemove(index);
+                  }}
+                  aria-label={t('media.removeRef')}
+                  title={t('media.removeRef')}
                   className="
                     absolute top-1 right-1
-                    w-4 h-4 rounded-full
-                    bg-black/70 text-white
+                    w-6 h-6 rounded-full
+                    bg-black/75 hover:bg-black/90 text-white
                     flex items-center justify-center
-                    opacity-0 group-hover:opacity-100
-                    transition-opacity
+                    transition-colors shadow-sm
                   "
                 >
-                  <X className="w-3 h-3" />
+                  <X className="w-3.5 h-3.5" />
                 </button>
 
                 {/* File name — bottom gradient scrim (functional, theme-agnostic) */}
@@ -613,9 +650,16 @@ export default function MediaInput() {
             )}
           </div>
 
-          {/* File count for r2v */}
-          <div className="font-mono text-[0.6875rem] text-text-muted">
-            {t('media.fileCount', { current: inputMedia.length, max: config.maxFiles })}
+          {/* File count & clear-all for multi-reference modes */}
+          <div className="flex items-center justify-between gap-2 font-mono text-[0.6875rem] text-text-muted">
+            <span>{t('media.fileCount', { current: inputMedia.length, max: config.maxFiles })}</span>
+            <button
+              type="button"
+              onClick={handleClearAll}
+              className="text-text-muted hover:text-status-failed-fg transition-colors"
+            >
+              {t('media.clearAll')}
+            </button>
           </div>
           {overLimit && (
             <div role="alert" className="rounded-[12px] border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
@@ -627,6 +671,7 @@ export default function MediaInput() {
         <SingleRefPreview
           key={inputMedia[0]}
           path={inputMedia[0]}
+          removeLabel={t('media.removeRef')}
           onRemove={() => handleRemove(0)}
         />
       )}

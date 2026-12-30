@@ -1856,6 +1856,7 @@
       "empty": "No local model files found.",
       "useInPlaygroundHint": "Pick local models from the Model dropdown above, or quick-switch:",
       "useImage": "Use Z-Image Turbo",
+      "useQwenEdit": "Use Qwen-Image-Edit",
       "useTextToVideo": "Local T2V",
       "useVideo": "Local I2V",
       "runInCommerceHint": "Run local generation directly in Commerce Workbench",
@@ -1947,6 +1948,8 @@
       "localUpload": "Local upload",
       "pickFromLibrary": "Pick from library",
       "replaceFile": "Replace file",
+      "removeRef": "Remove reference",
+      "clearAll": "Clear all",
       "fileCount": "{current} / {max}",
       "hints": {
         "modelImageFormats": "{formats} images; content is checked before generation.",
@@ -1978,7 +1981,11 @@
       "selectPlaceholder": "Select model",
       "noModels": "No models available for this mode",
       "recommended": "Recommended",
-      "localBadge": "LOCAL"
+      "localBadge": "LOCAL",
+      "localGroup": "Local ComfyUI",
+      "showCloud": "More cloud models ({count})",
+      "hideCloud": "Hide cloud models",
+      "cloudFallbackHint": "No local models for this mode — showing cloud models"
     },
     "template": {
       "title": "Prompt templates",

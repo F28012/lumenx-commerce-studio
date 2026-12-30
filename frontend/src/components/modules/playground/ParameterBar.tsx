@@ -11,7 +11,7 @@ import {
   supportsPlaygroundParameter,
 } from './playgroundParameterContract';
 import { isWan27TextToImage, isQwen20TextToImage, imageDraftValueText } from './playgroundImageContract';
-import { isLocalPlaygroundImageModel, resolveLocalImageSize } from './localPlaygroundModels';
+import { LOCAL_QWEN_IMAGE_EDIT_ID, isLocalPlaygroundImageModel, resolveLocalImageSize } from './localPlaygroundModels';
 import { ChevronDown, Check } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
@@ -458,7 +458,7 @@ export default function ParameterBar() {
               {batchPills}
             </div>
 
-            {isLocalPlaygroundImageModel(modelId) && (mode === 'i2i' || inputMedia.length > 0) && (
+            {isLocalPlaygroundImageModel(modelId) && modelId !== LOCAL_QWEN_IMAGE_EDIT_ID && (mode === 'i2i' || inputMedia.length > 0) && (
               <div className="col-span-2 flex flex-col gap-[6px]">
                 <span className="font-mono text-[0.625rem] uppercase tracking-[0.08em] text-text-muted">
                   {t('parameters.localStrength')}

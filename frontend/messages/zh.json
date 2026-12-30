@@ -1856,6 +1856,7 @@
       "empty": "未检测到本地模型文件。",
       "useInPlaygroundHint": "可在上方「模型」下拉直接选择本地模型，或点快捷切换：",
       "useImage": "使用 Z-Image Turbo",
+      "useQwenEdit": "使用 Qwen-Image-Edit",
       "useTextToVideo": "本地文生视频",
       "useVideo": "本地图生视频",
       "runInCommerceHint": "本地生图/生视频可在电商工作台直接调用",
@@ -1947,6 +1948,8 @@
       "localUpload": "本地上传",
       "pickFromLibrary": "从资产库选取",
       "replaceFile": "替换文件",
+      "removeRef": "移除参考图",
+      "clearAll": "清空全部",
       "fileCount": "{current} / {max} 张",
       "hints": {
         "modelImageFormats": "支持 {formats} 图片；生成前会校验素材内容。",
@@ -1978,7 +1981,11 @@
       "selectPlaceholder": "选择模型",
       "noModels": "当前模式无可用模型",
       "recommended": "推荐",
-      "localBadge": "本地"
+      "localBadge": "本地",
+      "localGroup": "本地 ComfyUI",
+      "showCloud": "更多云端模型（{count}）",
+      "hideCloud": "收起云端模型",
+      "cloudFallbackHint": "当前模式暂无本地模型，已显示云端模型"
     },
     "template": {
       "title": "Prompt 模板",

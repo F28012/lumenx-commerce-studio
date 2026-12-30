@@ -3,6 +3,7 @@ import type { PlaygroundMode } from './usePlaygroundStore';
 
 export const LOCAL_ZIMAGE_T2I_ID = 'comfyui/z-image-turbo-t2i';
 export const LOCAL_ZIMAGE_I2I_ID = 'comfyui/z-image-turbo-i2i';
+export const LOCAL_QWEN_IMAGE_EDIT_ID = 'comfyui/qwen-image-edit-2511';
 export const LOCAL_WAN22_I2V_ID = 'comfyui/wan2.2-i2v-4step';
 export const LOCAL_WAN22_T2V_ID = 'comfyui/wan2.2-t2v-4step';
 
@@ -46,6 +47,36 @@ export const LOCAL_IMAGE_SIZE_OPTIONS = Array.from(
 );
 
 export const LOCAL_PLAYGROUND_MODELS: PlaygroundModelOption[] = [
+  {
+    id: LOCAL_QWEN_IMAGE_EDIT_ID,
+    displayName: 'Qwen-Image-Edit 2511 (Local GPU)',
+    family: 'comfyui',
+    description: 'Local ComfyUI Qwen-Image-Edit 2511 with Lightning 4-step LoRA. High product fidelity, instruction editing, accurate text, up to 3 reference images.',
+    recommended: false,
+    badges: ['LOCAL'],
+    capabilities: ['i2i'],
+    duration: null,
+    params: {
+      ratio: {
+        options: [...LOCAL_IMAGE_RATIOS],
+        default: '4:5',
+      },
+      resolution: {
+        options: [...LOCAL_IMAGE_RESOLUTION_TIERS],
+        default: '1K',
+      },
+      size: {
+        options: LOCAL_IMAGE_SIZE_OPTIONS,
+        default: '1024x1280',
+      },
+      seed: { min: 0, max: 2147483647 },
+      negativePrompt: false,
+      promptExtend: false,
+      watermark: false,
+    },
+    maxReferenceImages: 3,
+    referenceImageMimeTypes: ['image/png', 'image/jpeg', 'image/webp'],
+  },
   {
     id: LOCAL_ZIMAGE_T2I_ID,
     displayName: 'Z-Image Turbo (Local GPU)',
@@ -176,7 +207,11 @@ export function isLocalPlaygroundModel(modelId: string | null | undefined): bool
 }
 
 export function isLocalPlaygroundImageModel(modelId: string | null | undefined): boolean {
-  return modelId === LOCAL_ZIMAGE_T2I_ID || modelId === LOCAL_ZIMAGE_I2I_ID;
+  return (
+    modelId === LOCAL_ZIMAGE_T2I_ID
+    || modelId === LOCAL_ZIMAGE_I2I_ID
+    || modelId === LOCAL_QWEN_IMAGE_EDIT_ID
+  );
 }
 
 export function getLocalPlaygroundModelOption(modelId: string): PlaygroundModelOption | null {
