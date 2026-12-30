@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 
 ZIMAGE_MODEL_TAG = "comfyui:z-image-turbo"
+QWEN_IMAGE_EDIT_MODEL_TAG = "comfyui:qwen-image-edit-2511"
 WAN22_I2V_MODEL_TAG = "comfyui:wan2.2-i2v-4step"
 
 # Evidence-backed Z-Image Turbo I2I tuning tiers (9-point sweep, RTX 5060 Ti, 4:5).
@@ -411,6 +412,112 @@ def build_wan22_i2v_lightx2v_workflow(
     return graph
 
 
+def build_qwen_image_edit_2511_workflow(
+    *,
+    unet_name: str,
+    clip_name: str,
+    vae_name: str,
+    lora_name: Optional[str] = None,
+    shift: float = 3.1,
+    filename_prefix: str = "lumenx_commerce/qwen_edit",
+) -> Dict[str, Any]:
+    """Verified ComfyUI 0.50 API workflow for Qwen-Image-Edit 2511 (optional 4-step Lightning LoRA)."""
+    use_lora = bool(lora_name)
+    steps = 4 if use_lora else 20
+    cfg = 1.0 if use_lora else 4.0
+
+    graph: Dict[str, Any] = {
+        "1": {
+            "class_type": "UNETLoader",
+            "inputs": {"unet_name": unet_name, "weight_dtype": "default"},
+        },
+        "5": {
+            "class_type": "CLIPLoader",
+            "inputs": {"clip_name": clip_name, "type": "qwen_image", "device": "default"},
+        },
+        "6": {
+            "class_type": "VAELoader",
+            "inputs": {"vae_name": vae_name},
+        },
+        "7": {
+            "class_type": "LoadImage",
+            "inputs": {"image": "{{PRODUCT_IMAGE}}"},
+        },
+        "8": {
+            "class_type": "ImageScaleToTotalPixels",
+            "inputs": {
+                "image": ["7", 0],
+                "upscale_method": "lanczos",
+                "megapixels": 1.0,
+                "resolution_steps": 16,
+            },
+        },
+        "9": {
+            "class_type": "TextEncodeQwenImageEditPlus",
+            "inputs": {
+                "clip": ["5", 0],
+                "vae": ["6", 0],
+                "image1": ["8", 0],
+                "prompt": "{{PROMPT}}",
+            },
+        },
+        "10": {
+            "class_type": "ConditioningZeroOut",
+            "inputs": {"conditioning": ["9", 0]},
+        },
+        "11": {
+            "class_type": "EmptySD3LatentImage",
+            "inputs": {"width": "{{WIDTH}}", "height": "{{HEIGHT}}", "batch_size": 1},
+        },
+    }
+
+    if use_lora:
+        graph["2"] = {
+            "class_type": "LoraLoaderModelOnly",
+            "inputs": {"model": ["1", 0], "lora_name": lora_name, "strength_model": 1.0},
+        }
+        model_src = ["2", 0]
+    else:
+        model_src = ["1", 0]
+
+    graph.update(
+        {
+            "3": {
+                "class_type": "ModelSamplingAuraFlow",
+                "inputs": {"model": model_src, "shift": shift},
+            },
+            "4": {
+                "class_type": "CFGNorm",
+                "inputs": {"model": ["3", 0], "strength": 1.0},
+            },
+            "12": {
+                "class_type": "KSampler",
+                "inputs": {
+                    "model": ["4", 0],
+                    "positive": ["9", 0],
+                    "negative": ["10", 0],
+                    "latent_image": ["11", 0],
+                    "seed": "{{SEED}}",
+                    "steps": steps,
+                    "cfg": cfg,
+                    "sampler_name": "euler",
+                    "scheduler": "simple",
+                    "denoise": 1.0,
+                },
+            },
+            "13": {
+                "class_type": "VAEDecode",
+                "inputs": {"samples": ["12", 0], "vae": ["6", 0]},
+            },
+            "14": {
+                "class_type": "SaveImage",
+                "inputs": {"images": ["13", 0], "filename_prefix": filename_prefix},
+            },
+        }
+    )
+    return graph
+
+
 def detect_local_comfyui_presets(
     available_models: Dict[str, List[str]],
     *,
@@ -467,6 +574,44 @@ def detect_local_comfyui_presets(
         notes["cutout"] = "Prompt-guided Z-Image Turbo approximation (denoise 0.68; no BiRefNet/RMBG node installed)."
         notes["tryon"] = "Prompt-guided Z-Image Turbo approximation (denoise 0.65; no dedicated try-on node installed)."
 
+    # 1b. Detect Qwen-Image-Edit 2511 family
+    qe_unet = _find_first(diff_models, lambda s: "qwen_image_edit" in s or "qwen-image-edit" in s)
+    qe_clip = _find_first(text_encoders, lambda s: "qwen_2.5_vl" in s or "qwen2.5_vl" in s)
+    qe_vae = _find_first(vaes, lambda s: "qwen_image_vae" in s or ("qwen" in s and "vae" in s))
+    qe_lora = _find_first(
+        loras,
+        lambda s: "qwen-image-edit" in s and "lightning" in s and "4steps" in s,
+    ) or _find_first(loras, lambda s: "qwen-image-edit" in s and "lightning" in s)
+    if qe_unet and qe_clip and qe_vae:
+        workflows["edit"] = build_qwen_image_edit_2511_workflow(
+            unet_name=qe_unet,
+            clip_name=qe_clip,
+            vae_name=qe_vae,
+            lora_name=qe_lora,
+            filename_prefix=f"{prefix}/qwen_edit",
+        )
+        has_4step_qe = bool(qe_lora and "4steps" in qe_lora.lower())
+        detected.append(
+            {
+                "id": "qwen_image_edit_2511",
+                "label": "Qwen-Image-Edit 2511 (4-Step)" if has_4step_qe else "Qwen-Image-Edit 2511",
+                "tag": QWEN_IMAGE_EDIT_MODEL_TAG,
+                "kind": "image",
+                "slots": ["edit"],
+                "files": {
+                    "unet": qe_unet,
+                    "text_encoder": qe_clip,
+                    "vae": qe_vae,
+                    "lora": qe_lora,
+                },
+            }
+        )
+        notes["edit"] = (
+            "Native Qwen-Image-Edit 2511 with Lightning 4-step LoRA (cfg 1.0, shift 3.1, up to 3 reference images)."
+            if has_4step_qe
+            else "Native Qwen-Image-Edit 2511 instruction editing (20 steps, cfg 4.0, shift 3.1)."
+        )
+
     # 2. Detect Wan 2.2 I2V 14B dual-noise family
     wan_high = _find_first(diff_models, lambda s: "wan2.2" in s and "i2v" in s and "high_noise" in s)
     wan_low = _find_first(diff_models, lambda s: "wan2.2" in s and "i2v" in s and "low_noise" in s)
@@ -519,6 +664,8 @@ def detect_local_comfyui_presets(
 def infer_comfyui_model_tag(workflow: Dict[str, Any], slot: str) -> str:
     """Return a friendly model tag for persisted output metadata."""
     blob = str(workflow).lower()
+    if "qwen_image_edit" in blob or "qwen-image-edit" in blob:
+        return QWEN_IMAGE_EDIT_MODEL_TAG
     if "z_image_turbo" in blob or "z-image-turbo" in blob:
         return ZIMAGE_MODEL_TAG
     if "wan2.2" in blob and "i2v" in blob:

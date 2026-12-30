@@ -32,12 +32,14 @@ from ...utils.media_refs import resolve_local_media_path
 
 LOCAL_ZIMAGE_T2I_MODEL_ID = "comfyui/z-image-turbo-t2i"
 LOCAL_ZIMAGE_I2I_MODEL_ID = "comfyui/z-image-turbo-i2i"
+LOCAL_QWEN_IMAGE_EDIT_MODEL_ID = "comfyui/qwen-image-edit-2511"
 LOCAL_WAN22_I2V_MODEL_ID = "comfyui/wan2.2-i2v-4step"
 LOCAL_WAN22_T2V_MODEL_ID = "comfyui/wan2.2-t2v-4step"
 
 LOCAL_COMFYUI_MODEL_IDS = frozenset({
     LOCAL_ZIMAGE_T2I_MODEL_ID,
     LOCAL_ZIMAGE_I2I_MODEL_ID,
+    LOCAL_QWEN_IMAGE_EDIT_MODEL_ID,
     LOCAL_WAN22_I2V_MODEL_ID,
     LOCAL_WAN22_T2V_MODEL_ID,
 })
@@ -67,6 +69,11 @@ def validate_local_comfyui_request(gen: PlaygroundGeneration) -> None:
     elif gen.model_id == LOCAL_WAN22_T2V_MODEL_ID:
         if gen.mode != PlaygroundMode.T2V:
             raise IntentValidationError("Wan 2.2 T2V requires mode 't2v'")
+    elif gen.model_id == LOCAL_QWEN_IMAGE_EDIT_MODEL_ID:
+        if gen.mode not in (PlaygroundMode.T2I, PlaygroundMode.I2I):
+            raise IntentValidationError("Qwen-Image-Edit 2511 requires an image mode")
+        if not gen.input_media:
+            raise IntentValidationError("Qwen-Image-Edit 2511 requires at least 1 input reference image")
     elif gen.model_id == LOCAL_ZIMAGE_I2I_MODEL_ID:
         if gen.mode not in (PlaygroundMode.T2I, PlaygroundMode.I2I):
             raise IntentValidationError("Z-Image Turbo I2I requires an image mode")
@@ -273,6 +280,57 @@ def execute_local_comfyui_attempt(
         target_kind = "video"
         output_subdir = data_dir / "playground" / "videos"
         default_suffix = ".mp4"
+    elif gen.model_id == LOCAL_QWEN_IMAGE_EDIT_MODEL_ID:
+        import copy as _copy
+
+        workflow = workflows.get("edit")
+        if not workflow:
+            raise ComfyUIProviderError(
+                "未检测到完整的 Qwen-Image-Edit 2511 模型组合（需要 qwen_image_edit_2511、qwen_2.5_vl_7b、qwen_image_vae）。",
+                code="model_missing",
+            )
+        if not gen.input_media:
+            raise IntentValidationError("Qwen-Image-Edit 2511 requires at least 1 input reference image")
+        width, height = parse_image_size(params.get("size"), default=(1024, 1280))
+        uploaded_names: list[str] = []
+        for media_ref in list(gen.input_media)[:3]:
+            src_path = resolve_local_media_path(media_ref, output_root=str(data_dir))
+            if not src_path or not os.path.isfile(src_path):
+                raise ComfyUIProviderError("找不到输入参考图文件，请重新上传后再试。", code="missing_input")
+            uploaded_names.append(provider.upload_image(Path(src_path)))
+
+        # Attach optional image2 / image3 reference inputs dynamically for TextEncodeQwenImageEditPlus
+        if len(uploaded_names) > 1:
+            workflow = _copy.deepcopy(workflow)
+            encoder_node = workflow.get("9")
+            if isinstance(encoder_node, dict) and isinstance(encoder_node.get("inputs"), dict):
+                for idx, up_name in enumerate(uploaded_names[1:], start=2):
+                    load_id = f"load_ref_{idx}"
+                    scale_id = f"scale_ref_{idx}"
+                    workflow[load_id] = {"class_type": "LoadImage", "inputs": {"image": up_name}}
+                    workflow[scale_id] = {
+                        "class_type": "ImageScaleToTotalPixels",
+                        "inputs": {
+                            "image": [load_id, 0],
+                            "upscale_method": "lanczos",
+                            "megapixels": 1.0,
+                            "resolution_steps": 16,
+                        },
+                    }
+                    encoder_node["inputs"][f"image{idx}"] = [scale_id, 0]
+
+        variables = {
+            "PRODUCT_IMAGE": uploaded_names[0],
+            "PROMPT": prompt_text,
+            "NEGATIVE_PROMPT": "",
+            "WIDTH": width,
+            "HEIGHT": height,
+            "SEED": seed,
+        }
+        max_wait = timeout_sec if timeout_sec is not None else 360.0
+        target_kind = "image"
+        output_subdir = data_dir / "playground" / "images"
+        default_suffix = ".png"
     else:
         use_i2i = bool(gen.input_media)
         slot = "scene" if use_i2i else "scene_t2i"
